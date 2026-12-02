@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { commerceActions } from "../shared/commerce.ts";
 import { examples } from "../shared/examples.ts";
+import type { OnlineSdkVersion } from "../shared/sdk-release.ts";
 import type { JsonObject, RequestRecord, User } from "../shared/types.ts";
 import { api, message, pretty } from "./api.ts";
 import { submissionNumber } from "./api-test.ts";
+import CommerceApiPanel from "./CommerceApiPanel.vue";
 import { GenerationPoller } from "./generation-poller.ts";
 import {
   imageCapability,
@@ -17,8 +20,12 @@ const props = defineProps<{
   user: User;
   ready: boolean;
   requests: RequestRecord[];
+  version?: OnlineSdkVersion;
 }>();
 const emit = defineEmits<{ refresh: [] }>();
+const category = ref<"base" | "commerce">(
+  props.version === "0.6.0" ? "commerce" : "base",
+);
 const operation = ref<string>("models"),
   editor = ref(""),
   response = ref(""),
@@ -99,6 +106,11 @@ async function fill() {
       );
       const result = await call(video ? "videoModels" : "models", {
         ...query?.params,
+        ...(video &&
+          typeof params.workflowType === "string" && {
+            capability: `video:${params.workflowType}`,
+            configKey: `video_tool_${params.workflowType.toLowerCase()}`,
+          }),
       });
       if (!Array.isArray(result) || !result.length)
         throw new Error("此功能没有可用模型，请检查平台授权");
@@ -107,7 +119,7 @@ async function fill() {
         result.find((item) => asObject(item).id === selectedModel.value) ||
         result[0];
       selectedModel.value = String(model.id);
-      params.modelId = model.id;
+      params.modelId = model.publicModelCode || model.id;
       params.parameterSchemaVersion = model.parameterSchemaVersion;
       const selected = video
         ? videoOptions(asObject(asObject(model.capabilities).video), params)
@@ -228,6 +240,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section>
+    <div v-if="version==='0.6.0'" class="toolbar"><label>接口类别 <select v-model="category" :disabled="busy"><option value="base">通用 API</option><option value="commerce">电商视频 API</option></select></label></div>
+    <CommerceApiPanel v-if="version==='0.6.0' && category==='commerce'" :user="user" :ready="ready" :requests="requests" @refresh="emit('refresh')" />
+    <template v-else>
     <p class="hint">由商户后端直接调用生成接口，实际消耗由黑犀商户账户结算。</p>
     <div class="toolbar">
       <select v-model="operation" :disabled="busy" aria-label="API 示例"><option v-for="item in examples" :key="item.id" :value="item.id">{{ item.label }} · {{ item.method }}</option></select>
@@ -250,6 +265,7 @@ onBeforeUnmount(() => {
     <p v-if="savingState === 'paused'" class="hint">保存状态自动检查已暂停，后台仍继续处理；可手动刷新最终状态。</p>
     <p v-if="pollPaused" class="hint">自动查询已暂停（达到 10 分钟或连续失败 3 次），可手动刷新或重新开始查询。</p>
     <h3>已保存的生成请求</h3>
-    <table><thead><tr><th>请求号</th><th>操作</th><th>提交状态</th><th></th></tr></thead><tbody><tr v-for="item in requests.filter(item => item.operation !== 'sdkApproval')" :key="item.id"><td>{{ item.id }}</td><td>{{ item.operation }}</td><td>{{ requestStatusLabel(item.status) }}</td><td><button :disabled="busy" @click="restore(item)">恢复原请求</button></td></tr></tbody></table>
+    <table><thead><tr><th>请求号</th><th>操作</th><th>提交状态</th><th></th></tr></thead><tbody><tr v-for="item in requests.filter(item => item.operation !== 'sdkApproval' && !commerceActions.some(a=>a.id===item.operation))" :key="item.id"><td>{{ item.id }}</td><td>{{ item.operation }}</td><td>{{ requestStatusLabel(item.status) }}</td><td><button :disabled="busy" @click="restore(item)">恢复原请求</button></td></tr></tbody></table>
+    </template>
   </section>
 </template>

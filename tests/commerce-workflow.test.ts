@@ -1,0 +1,306 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import { commerceInput } from "../server/commerce.ts";
+import { commerceActions } from "../shared/commerce.ts";
+import type { JsonObject } from "../shared/types.ts";
+import { ApiError } from "../src/api.ts";
+import {
+  createCommerceWorkflow,
+  createReplicaReader,
+  readyReplicaUrl,
+  replicaTrackingComplete,
+} from "../src/commerce-workflow.ts";
+import { deliveredUrl, statusText } from "../src/replica/replica-media.ts";
+
+const input = {
+  id: randomUUID(),
+  clientRequestId: randomUUID(),
+  merchantQuoteId: randomUUID(),
+  quoteVersion: 2,
+  credits: 7,
+  inputDigest: "a".repeat(64),
+  state: "QUOTED",
+  charged: false,
+  expiresAt: new Date(Date.now() + 60000).toISOString(),
+};
+function fixture(
+  t: { after: (cleanup: () => void) => void },
+  steps: Array<[string, unknown, number?]>,
+) {
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "/api/commerce");
+    assert.equal(new Headers(init?.headers).get("X-Demo-User"), "demo-a");
+    const { operation, params } = JSON.parse(String(init?.body));
+    const next = steps.shift();
+    assert(next, "多余的 API 请求");
+    assert.equal(operation, next[0]);
+    if (operation === "confirm") {
+      assert.deepEqual(params, {
+        id: input.id,
+        clientRequestId: input.clientRequestId,
+        inputDigest: input.inputDigest,
+        quoteVersion: input.quoteVersion,
+        credits: input.credits,
+      });
+    }
+    return Response.json(next[1], { status: next[2] ?? 200 });
+  };
+  t.after(() => {
+    globalThis.fetch = original;
+    assert.equal(steps.length, 0);
+  });
+}
+
+test("确认响应丢失后只查原单；另一操作的回执不能用于确认或恢复", async (t) => {
+  const flow = createCommerceWorkflow(
+    "short-drama",
+    "demo-a",
+    new AbortController().signal,
+  );
+  const script = "short-drama:POST:scripts/quote",
+    accepted = { ...input, charged: true, state: "ACCEPTED" };
+  fixture(t, [
+    [script, input],
+    ["confirm", { error: "上游超时" }, 502],
+    ["status", accepted],
+    ["confirm", { ...accepted, id: randomUUID() }],
+    ["status", { ...input, clientRequestId: "foreign" }],
+  ]);
+  const q = await flow.quote(
+    "scripts/quote",
+    { assetIds: ["fixture"] },
+    input.clientRequestId,
+  );
+  assert.deepEqual(await flow.confirm(q), accepted);
+  await assert.rejects(flow.confirm(q), /不一致/);
+  await assert.rejects(
+    flow.recover({
+      id: input.clientRequestId,
+      operation: script,
+      body: { clientRequestId: input.clientRequestId },
+      response: input,
+      createdAt: "",
+      status: "QUOTED",
+    }),
+    /不一致/,
+  );
+});
+
+test("复刻解析完成只交付原操作的导出，短剧成片按 phase 和可用媒体交付", async (t) => {
+  const signal = new AbortController().signal;
+  const replica = createCommerceWorkflow("viral-replication", "demo-a", signal),
+    drama = createCommerceWorkflow("short-drama", "demo-a", signal);
+  const asset = { url: "https://media.example/delivered.mp4" };
+  const exported = { id: randomUUID(), status: "READY", asset };
+  const q = { ...input, path: "quote" };
+  const draftVideo = { ...input, path: "drafts/{id}/videos/quote" };
+  fixture(t, [
+    ["viral-replication:GET:operations/{id}", { ...input, state: "COMPLETED" }],
+    [
+      "viral-replication:GET:{id}/generation",
+      { status: "RUNNING", accepted: true },
+    ],
+    ["viral-replication:GET:{id}/exports", [exported]],
+    [
+      "short-drama:GET:videos/{id}",
+      { id: input.id, phase: "READY", result: { ...asset, expired: false } },
+    ],
+    [
+      "short-drama:GET:videos/{id}",
+      { id: input.id, phase: "READY", result: { ...asset, expired: true } },
+    ],
+    [
+      "short-drama:GET:scripts/{id}",
+      { id: input.id, state: "FAILED", failureCode: "MODEL_FAILED" },
+    ],
+  ]);
+  const seen: JsonObject[] = [];
+  assert.deepEqual(await replica.follow(q, (row) => seen.push(row)), {
+    ...exported,
+    operationId: input.id,
+  });
+  assert.equal(
+    seen.at(-1)?.asset && (seen.at(-1)?.asset as JsonObject).url,
+    asset.url,
+  );
+  assert.deepEqual((await drama.follow(draftVideo)).result, {
+    ...asset,
+    expired: false,
+  });
+  await assert.rejects(drama.follow(draftVideo), /失效/);
+  await assert.rejects(
+    drama.follow({ ...input, path: "scripts/quote" }),
+    /MODEL_FAILED/,
+  );
+});
+
+test("复刻历史只为具备可用媒体的 READY 导出提供播放和下载", () => {
+  const asset = { url: "https://media.example/delivered.mp4" };
+  const planned = { id: input.id, state: "COMPLETED", asset };
+  assert.match(statusText(planned), /规划已完成，待查询成片/);
+  assert.equal(deliveredUrl(planned), "");
+  const ready = { operationId: input.id, status: "READY", asset };
+  assert.equal(deliveredUrl(ready), asset.url);
+  assert.equal(statusText(ready), "成片已就绪");
+  for (const unverified of [
+    { ...ready, operationId: undefined },
+    { ...ready, asset: { ...asset, expired: true } },
+    { ...ready, asset: { url: "http://media.example/old.mp4" } },
+    { ...ready, asset: null },
+  ]) {
+    assert.equal(deliveredUrl(unverified), "");
+    assert.equal(statusText(unverified), "待核实可用成片");
+  }
+});
+
+test("整片新报价默认保留原声，两种模式恢复旧请求时保留原始字段和冻结参数", () => {
+  const quote = commerceActions.find(
+    (action) => action.tool === "viral-replication" && action.path === "quote",
+  );
+  assert(quote);
+  assert.deepEqual(quote.params.audio, { replaceSpeech: false });
+  for (const [mode, recipe] of [
+    ["EXACT", "direct-edit"],
+    ["SIMILAR", "first-frame"],
+  ]) {
+    const base: JsonObject = {
+      ...quote.params,
+      clientRequestId: input.clientRequestId,
+      mode,
+      recipe,
+    };
+    for (const audio of [
+      { voiceGender: "FEMALE", script: "旧口播" },
+      { replaceSpeech: true, voiceGender: "MALE", script: "新口播" },
+      { replaceSpeech: false },
+    ]) {
+      const body: JsonObject = { ...base, audio };
+      const original: JsonObject = structuredClone(body);
+      assert.deepEqual(commerceInput(quote, body).body, original);
+      assert.deepEqual(body, original);
+    }
+    assert.throws(
+      () =>
+        commerceInput(quote, {
+          ...base,
+          audio: { replaceSpeech: false, script: "手填替换稿" },
+        }),
+      /移除 audio.script/,
+    );
+    const legacy: JsonObject = { ...base };
+    delete legacy.audio;
+    assert(!("audio" in commerceInput(quote, legacy).body));
+    assert.throws(
+      () =>
+        commerceInput(quote, {
+          ...base,
+          audio: { replaceSpeech: false },
+          subtitles: { generateNew: true },
+        }),
+      { status: 400 },
+    );
+    assert.throws(
+      () =>
+        commerceInput(quote, { ...base, audio: { replaceSpeech: "false" } }),
+      { status: 400 },
+    );
+  }
+});
+
+test("复刻逐单恢复跨过早期404、READY空地址及暂空列表，保留导出阶段，接受先到的同单成片与分离提示", async () => {
+  const operation = {
+    ...input,
+    state: "COMPLETED",
+    charged: true,
+    refund: { state: "NONE" },
+  };
+  const attempt = {
+    id: randomUUID(),
+    status: "PROCESSING",
+    phase: "SEPARATE",
+    asset: null,
+  };
+  const ready = {
+    ...attempt,
+    status: "READY",
+    asset: { url: "https://media.example/original.mp4" },
+    audioNotice: "BACKGROUND_SEPARATION_TIMEOUT",
+  };
+  const generation = (status: string) => ({ accepted: true, status });
+  const responses: Array<[string, unknown]> = [];
+  const reader = createReplicaReader(input, async (path, params) => {
+    assert.deepEqual(params, { id: input.id });
+    const step = responses.shift();
+    assert(step);
+    assert.equal(path, step[0]);
+    if (step[1] instanceof Error) throw step[1];
+    return step[1];
+  });
+  for (const [g, exports] of [
+    [new ApiError(404, "制作子单尚未建立"), []],
+    [generation("RUNNING"), [attempt]],
+    [generation("READY"), [{ ...ready, asset: { url: null } }]],
+    [generation("READY"), []],
+    [generation("RUNNING"), [attempt]],
+    [generation("RUNNING"), [ready]],
+  ]) {
+    responses.push(
+      ["operations/{id}", operation],
+      ["{id}/generation", g],
+      ["{id}/exports", exports],
+    );
+  }
+  const initial = await reader();
+  assert(!replicaTrackingComplete(initial));
+  const preparing = await reader();
+  assert.equal(preparing.phase, "SEPARATE");
+  assert(!replicaTrackingComplete(preparing));
+  for (let i = 0; i < 3; i++) {
+    const row = await reader();
+    assert.equal(row.operationId, input.id);
+    assert.equal(row.status, "READY");
+    assert(!readyReplicaUrl(row));
+    assert(!replicaTrackingComplete(row));
+  }
+  const delivered = await reader();
+  assert(replicaTrackingComplete(delivered));
+  assert.equal(readyReplicaUrl(delivered), ready.asset.url);
+  assert.equal(delivered.audioNotice, ready.audioNotice);
+  assert.equal(responses.length, 0);
+});
+
+test("复刻制作失败后继续查询原单退款，网络错误可恢复，完成依据为原单退款金额", async () => {
+  const operation = { ...input, state: "COMPLETED", charged: true };
+  const steps: Array<[string, unknown]> = [
+    ["operations/{id}", { ...operation, refund: { state: "NONE" } }],
+    ["{id}/generation", { status: "FAILED", failureCode: "GENERATION_FAILED" }],
+    ["operations/{id}", new TypeError("暂时断网")],
+    [
+      "operations/{id}",
+      { ...operation, refund: { state: "PENDING", refundedCredits: 0 } },
+    ],
+    [
+      "operations/{id}",
+      { ...operation, refund: { state: "COMPLETED", refundedCredits: 7 } },
+    ],
+  ];
+  const reader = createReplicaReader(input, async (path, params) => {
+    assert.equal(params.id, input.id);
+    const step = steps.shift();
+    assert(step);
+    assert.equal(path, step[0]);
+    if (step[1] instanceof Error) throw step[1];
+    return step[1];
+  });
+  assert(!replicaTrackingComplete(await reader()));
+  await assert.rejects(reader(), /断网/);
+  const pending = await reader();
+  assert.equal(pending.status, "FAILED");
+  assert(!replicaTrackingComplete(pending));
+  const final = await reader();
+  assert(replicaTrackingComplete(final));
+  assert.deepEqual(final.refund, { state: "COMPLETED", refundedCredits: 7 });
+  assert.equal(steps.length, 0);
+});

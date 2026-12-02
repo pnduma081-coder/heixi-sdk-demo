@@ -7,7 +7,7 @@ import {
   ref,
   watch,
 } from "vue";
-import { onlineSdkUrl } from "../shared/sdk-release.ts";
+import { onlineSdkVersion, sdkScriptUrl } from "../shared/sdk-release.ts";
 import type { DemoConfig, User } from "../shared/types.ts";
 import Icon from "./AppIcon.vue";
 import { delayedFeedback } from "./delayed-feedback.ts";
@@ -29,12 +29,6 @@ const props = defineProps<{
 const emit = defineEmits<{ refresh: []; recharge: [] }>();
 const container = ref<HTMLElement>();
 const state = ref<WorkspaceState>({ status: "loading" });
-const httpsEntry = computed(() =>
-  props.config.hostOrigin.startsWith("https://") &&
-  props.config.hostOrigin !== location.origin
-    ? `${props.config.hostOrigin}${location.pathname}${location.search}${location.hash}`
-    : "",
-);
 const failure = ref(""),
   slowNavigation = ref(false);
 const hasPage = computed(
@@ -113,8 +107,10 @@ const workspace = new SdkWorkspace(
       });
     if (props.config.sdkMode === "f065-local") localSdkTrace("load-sdk-start");
     await loadSdk(
-      props.config.sdkScriptUrl ?? onlineSdkUrl,
+      props.config.sdkScriptUrl ??
+        sdkScriptUrl(props.config.sdkVersion ?? onlineSdkVersion),
       props.config.sdkMode,
+      props.config.sdkVersion,
     );
     if (props.config.sdkMode === "f065-local")
       localSdkTrace("load-sdk-complete");
@@ -123,6 +119,7 @@ const workspace = new SdkWorkspace(
       throw new DOMException("已取消", "AbortError");
     const openSdk = window.BlackRhinoSDK.init(
       createSdkOptions(actorId, {
+        sdkVersion: props.config.sdkVersion,
         localReadOnly: props.config.sdkMode === "f065-local",
         onRefresh: () => emit("refresh"),
         onRecharge: () => emit("recharge"),
@@ -227,8 +224,7 @@ onBeforeUnmount(() => {
     <div v-if="state.status === 'error' && hasPage" class="sdk-page-notice sdk-page-notice--error" role="alert"><span>{{ failure }}</span><button @click="workspace.retry()">重试</button></div>
     <div v-else-if="state.status === 'error'" class="workspace-state" role="alert">
       <span class="state-symbol"><Icon name="warning" /></span><h2>{{ title }}暂时无法打开</h2><p>{{ failure }}</p>
-      <a v-if="httpsEntry" class="button primary" :href="httpsEntry" rel="noreferrer">打开 HTTPS 创作页面</a>
-      <button v-else class="primary" @click="workspace.retry()"><Icon name="refresh" />重试</button>
+      <button class="primary" @click="workspace.retry()"><Icon name="refresh" />重试</button>
     </div>
   </div>
 </template>

@@ -186,13 +186,13 @@ pnpm tunnel:check
 
 保存后：
 
-1. 确认 `cloudflare/tunnel.json` 中的 `appOrigin` 与该主机名一致，把 `appPublished` 改为 `true`，然后重启 `pnpm dev`。启动日志中的“打开黑犀示例页面”应显示这个 HTTPS 地址。
+1. 确认 `cloudflare/tunnel.json` 中的 `appOrigin` 与该主机名一致，把 `appPublished` 改为 `true`，然后重启 `pnpm dev`。启动日志中的“商户工作台”应显示这个 HTTPS 地址。
 2. 在黑犀商户设置中把 **SDK 允许来源** 填为 `https://<your-app-origin>`。它必须与浏览器地址栏中的 origin 完全一致。
-3. 用浏览器打开 `https://<your-app-origin>`，在“接入设置”中运行检测，再进入任意创作页面。
+3. 直接打开通道页面域名，连接自己的商户，在「接入设置」检测鉴权。SDK、本地 API 测试和账户菜单都在当前域名中使用。
 
-本机 `http://127.0.0.1:3443` 仍可用于账户管理和 API 调试；SDK 创作页面会提示改从 HTTPS 入口打开。
+本机开发也可使用 `http://127.0.0.1:3443`。远程设备可使用商户电脑上 `pnpm workbench:pair` 输出的一次性配对码。
 
-页面入口没有登录保护，拿到地址的人都能操作示例账户和充值。只在联调期间发布；结束后停止 `pnpm tunnel`，或在控制台删除这条路由并把 `appPublished` 改回 `false`。
+其他商户可复用同一个公开页面地址。每家在自己的本机工作台配置 AK/SK 和 `BLACK_RHINO_HOST_ORIGIN`，在自己的商户后台登记该来源。该商户的本机服务负责签名和批准，工作台菜单与创作区显示在同一标签页。
 
 ## 4. 方式二：没有账号和域名，使用 Quick Tunnel
 
@@ -313,7 +313,7 @@ https://实际分配的名称.trycloudflare.com/webhooks/generation
 
 **SDK 要求宿主页面为 HTTPS。** 本机 HTTP 页面可以管理账户和测试 API，但不能启动 SDK；请按第 3.6 节发布页面入口。回调域名首页返回 `404` 是预期行为，回调域名也不能当作页面入口。
 
-`appPublished: true` 时，项目会自动把 Host 校验、Origin 校验、Cookie、SDK 签名的 `parentOrigin` 和 Vite 热更新都对齐到 `appOrigin`。如果不用 Cloudflare 页面入口，而是用自己的 HTTPS 反向代理，可以在 `.env.local` 中手动设置 `BLACK_RHINO_HOST_ORIGIN`。
+`appPublished: true` 时，SDK 签名的 `parentOrigin` 会使用该公开地址。本机会话 Cookie、商户 API 和 Vite 热更新留在回环地址。如果不用 Cloudflare 页面入口，而是用自己的 HTTPS 反向代理，可以在 `.env.local` 中手动设置 `BLACK_RHINO_HOST_ORIGIN`。
 
 development 适配正式 API 地址与 CDN SDK 0.4.0，须兼容平台先完成部署，其余配置见[正式接入说明](online-sdk-integration.md)。
 

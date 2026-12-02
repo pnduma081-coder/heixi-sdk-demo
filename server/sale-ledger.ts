@@ -61,6 +61,7 @@ type Settlement = {
   clientRequestId: string;
   itemId: string;
   taskNo: string;
+  auxiliaryOperationId?: string;
   amount: number;
   kind: "SALE_DEBIT" | "SALE_REFUND";
   originalDebitId: string | null;
@@ -80,6 +81,7 @@ function settlement(event: MerchantEvent): Settlement {
   const settlementId = `sale:${itemId}:${kind === "SALE_DEBIT" ? "debit" : "refund"}`;
   if (
     input.settlementId !== settlementId ||
+    (input.auxiliaryOperationId !== undefined && input.taskNo !== undefined) ||
     (kind === "SALE_REFUND" && input.originalDebitId !== debitId)
   )
     throw new AppError(400, "用户售价结算引用无效");
@@ -88,7 +90,9 @@ function settlement(event: MerchantEvent): Settlement {
     itemId,
     quoteId: uuid(input.quoteId),
     clientRequestId: string(input.clientRequestId, 64),
-    taskNo: string(input.taskNo, 128),
+    ...(input.auxiliaryOperationId !== undefined
+      ? { taskNo: "", auxiliaryOperationId: uuid(input.auxiliaryOperationId) }
+      : { taskNo: string(input.taskNo, 128) }),
     amount: Number(input.amount),
     kind,
     originalDebitId: kind === "SALE_REFUND" ? debitId : null,
@@ -110,6 +114,7 @@ export class SaleLedger {
       CREATE INDEX IF NOT EXISTS sale_attempts_quote ON sale_reservation_attempts(quote_id,status);
       CREATE INDEX IF NOT EXISTS sale_items_quote ON sale_items(quote_id);
       CREATE TABLE IF NOT EXISTS sale_settlements(settlement_id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), quote_id TEXT NOT NULL, client_request_id TEXT NOT NULL, item_id TEXT NOT NULL, kind TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>=0), original_debit_id TEXT, task_no TEXT NOT NULL, fact_digest TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS sale_auxiliary_operations(settlement_id TEXT PRIMARY KEY REFERENCES sale_settlements(settlement_id), operation_id TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS sale_settlements_item ON sale_settlements(item_id,quote_id,kind,status);
     `);
     // Additive upgrade: old requests/quotes keep their original accounting policy.
@@ -333,10 +338,10 @@ export class SaleLedger {
         .get(item.settlementId);
       if (old && old.fact_digest !== factDigest)
         throw new AppError(409, "同一用户售价结算的内容或身份已变化");
-      if (!old)
+      if (!old) {
         this.store.db
           .prepare(
-            "INSERT INTO sale_settlements VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO sale_settlements(settlement_id,user_id,quote_id,client_request_id,item_id,kind,amount,original_debit_id,task_no,fact_digest,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
           )
           .run(
             item.settlementId,
@@ -352,6 +357,13 @@ export class SaleLedger {
             "PENDING",
             new Date().toISOString(),
           );
+        if (item.auxiliaryOperationId)
+          this.store.db
+            .prepare(
+              "INSERT INTO sale_auxiliary_operations(settlement_id,operation_id) VALUES(?,?)",
+            )
+            .run(item.settlementId, item.auxiliaryOperationId);
+      }
       this.reconcile(user.id, item.quoteId);
       this.store.db
         .prepare("INSERT INTO events VALUES(?,?,?,?)")
@@ -369,7 +381,8 @@ export class SaleLedger {
       throw new AppError(409, "售价报价不属于回调用户");
     const pending = this.store.db
       .prepare(
-        "SELECT * FROM sale_settlements WHERE user_id=? AND quote_id=? AND status='PENDING' ORDER BY CASE kind WHEN 'SALE_DEBIT' THEN 0 ELSE 1 END,rowid",
+        `SELECT s.*, a.operation_id FROM sale_settlements s LEFT JOIN sale_auxiliary_operations a USING(settlement_id)
+         WHERE user_id=? AND quote_id=? AND status='PENDING' ORDER BY CASE kind WHEN 'SALE_DEBIT' THEN 0 ELSE 1 END,s.rowid`,
       )
       .all(userId, quoteId);
     for (const row of pending) {
@@ -387,7 +400,8 @@ export class SaleLedger {
       if (row.kind === "SALE_REFUND") {
         const debit = this.store.db
           .prepare(
-            "SELECT * FROM sale_settlements WHERE settlement_id=? AND status IN ('APPLIED','RECORDED')",
+            `SELECT s.*, a.operation_id FROM sale_settlements s LEFT JOIN sale_auxiliary_operations a USING(settlement_id)
+             WHERE s.settlement_id=? AND status IN ('APPLIED','RECORDED')`,
           )
           .get(String(row.original_debit_id));
         if (!debit) continue;
@@ -396,6 +410,7 @@ export class SaleLedger {
           debit.user_id !== userId ||
           debit.item_id !== row.item_id ||
           debit.quote_id !== quoteId ||
+          debit.operation_id !== row.operation_id ||
           debit.amount !== row.amount
         )
           throw new AppError(409, "退款不匹配原用户售价扣费");

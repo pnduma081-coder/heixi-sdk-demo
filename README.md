@@ -2,9 +2,30 @@
 
 Vue 3 + TypeScript + Vite + Node.js 内置 SQLite。这个项目演示商户自己的菜单、用户、事件记录和结果管理，创作页面由黑犀 SDK 装载。
 
-正式版本 **v0.4.0** 适配 **SDK/API 0.4.0**（[发布说明](https://github.com/pnduma081-coder/heixi-sdk-demo/releases/tag/v0.4.0)）。稳定源码使用 `release-0.4.0` 分支或 `v0.4.0` 标签，`main` 跟踪最新正式版本，`development` 用于后续开发。API 地址为 `https://api.heixi.com`。线上 0.4.0 资源已重新发布并核对；本示例已完成独立自动回归、SDK/API 各一次真实主图生成，以及 API 文生视频和服装背景替换各一次验收，详细范围见发布记录。接入方仍需按自己的商户配置与授权验收。 旧版请使用 `release-0.3.0`。分支、验收与回退见[开发与发布记录](docs/development-release.md)。默认使用正式线上 SDK/API；F065 仅为[独立本地验收入口](docs/f065-local-host.md)，不由 `pnpm dev` 启用，也不需要构建、导入或启动相邻项目。
+旧版源码标签 **v0.4.0** 适配 **SDK/API 0.4.0**（[发布说明](https://github.com/pnduma081-coder/heixi-sdk-demo/releases/tag/v0.4.0)）。稳定源码使用 `release-0.4.0` 分支或 `v0.4.0` 标签，`main` 跟踪最新正式版本，`development` 用于后续开发。API 地址为 `https://api.heixi.com`。线上 0.4.0 资源已重新发布并核对；本示例已完成独立自动回归、SDK/API 各一次真实主图生成，以及 API 文生视频和服装背景替换各一次验收，详细范围见发布记录。接入方仍需按自己的商户配置与授权验收。 旧版请使用 `release-0.3.0`。分支、验收与回退见[开发与发布记录](docs/development-release.md)。默认使用正式线上 SDK/API；F065 仅为[独立本地验收入口](docs/f065-local-host.md)，不由 `pnpm dev` 启用，也不需要构建、导入或启动相邻项目。
 
-2026-11-04 文档补齐：增加商户本人算力与会员查询，补充价格结构 3.0、参考视频输入费和模型停用处理，详见[本次适配说明](docs/0.4.0-documentation-update.md)。SDK 脚本地址及运行协议仍为 0.4.0；固定发布标签的历史验收范围不变。
+2026-11-04 的 0.4.0 文档补齐：增加商户本人算力与会员查询，补充价格结构 3.0、参考视频输入费和模型停用处理，详见[本次适配说明](docs/0.4.0-documentation-update.md)。0.4.0 发布标签的验收范围见该记录。
+
+## 接入正式 0.6.0
+
+运行 `pnpm dev` 启动本项目最新支持的 SDK，当前为 **0.6.0**。前端 SDK、后端商户协议和接入文档使用同一版本。固定版本命令为 `pnpm dev:040`（旧版 0.4.0）和 `pnpm dev:060`（0.6.0）。三个命令共用监听端口，切换版本时先停止当前服务。
+
+直接打开已登记的 HTTPS 通道域名。首页、SDK 创作页、本地 API 测试、作品和接入设置共用这一个地址。首次使用可点击「连接我的商户」，连接这台电脑已配置的商户服务；在其他设备上则在服务所在电脑执行 `pnpm workbench:pair`，将一次性配对码输入通道页面。AK/SK 由对应商户的后端持有。
+
+| 功能 | 本地 API 测试路径 | SDK 创作页路径 |
+| --- | --- | --- |
+| 爆款复刻 | `/local-api/viral-replication` | `/create/video/viral-replication` |
+| 短剧带货 | `/local-api/short-drama` | `/create/video/short-drama-commerce` |
+| AI 数字人 | `/local-api/digital-human` | `/create/video/digital-human` |
+| 自由生图 | — | `/create/creative-image` |
+
+爆款复刻和短剧带货的 API 操作页移植自抖掌柜参考项目。复刻页提供双模式、参考视频、五个替换素材位和前后对比；短剧页提供选品、受众设置、分镜编辑和成片预览。素材上传、报价、原单确认和进度查询通过当前商户后端调用 Open API。SDK 创作页使用平台内嵌组件。首页和可折叠侧栏分别列出两类页面。
+
+**爆款复刻口播设置。** 新建整片报价默认保留原声。勾选「替换口播」后可选择声音、填写替换稿和生成新口播字幕。模式、可用画质及秒价取商户实时配置。规划完成后继续按原操作号读取制作与导出，取得有效成片地址才显示交付结果。字段示例、旧单恢复、音频提示和结算见 [OPS197 商户整片对接与交付](docs/OPS197-0.6.0-爆款复刻接入与交付.md)。
+
+SDK 工作区的生成由嵌入页发起。收到功能报价后，宿主后端核对登录用户、平台冻结售价及分项，按原操作 ID、报价版本和输入摘要批准，将 approvalId 返回嵌入页。既有模特带货 `MODEL_SELLING`、商品替换 `PRODUCT_REPLACEMENT` 和鞋子上脚保留 Open API 调用；0.6.0 的 `PRODUCT_REPLACE` 页面为图生视频。
+
+本机 HTTP 也可以打开 **API 调试 → 接口类别 → 电商视频 API**。选择功能并读取实时规格，上传素材后填写请求。复刻使用参考 MP4 和专用替换图 ID；短剧先取剧本报价，按返回的 draftId 读取、编辑稿件，再以最新 draftVersion 取成片报价；数字人可依次查音色、审核和授权人物图、生成配音及成片。报价显示平台售价，点击「批准并确认生成」并确认后才提交收费步骤。页面自动轮询已确认的原单；换页或网络中断后可从近期报价恢复并查询。正式环境的实际生成会产生商户费用。[SDK 合同](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/sdk.html) · [API 合同](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/api.html)
 
 ## 快速启动
 
@@ -18,9 +39,9 @@ pnpm dev
 
 在 `.env.local` 填写同一商户的 `BLACK_RHINO_ACCESS_KEY`（公开 AK）和 `BLACK_RHINO_API_KEY`（保密 SK）。不填 Key 也能打开用户管理、算力记录等示例页面，SDK/API 调用会提示待配置。
 
-打开 [本机页面](http://127.0.0.1:3443)。`pnpm dev` 默认 HTTP，保留 Vite 热更新和 Node 源码监听。**SDK 要求 HTTPS 宿主页面**；本机 HTTP 可用于管理页面和 API 调试，完整 SDK 测试请从你配置的 HTTPS 页面入口打开（见下方 Cloudflare 一节）。
+打开启动日志中显示的「商户工作台」地址。已发布通道时它是统一的 HTTPS 入口；本机 HTTP 监听供开发和隧道回源使用。
 
-页面代理启用后宿主 origin 自动读取，无需额外填写。`.env.example` 只列出商户 AK/SK 凭据；可选的 `BLACK_RHINO_HOST_ORIGIN` 仅在自建其他 HTTPS 入口转发到本机时手动添加，留空跟随监听地址。回调域名不是宿主页面地址。
+页面代理启用后宿主 origin 自动读取，无需额外填写。`.env.example` 列出商户 AK/SK 与可选的 SDK 版本；可选的 `BLACK_RHINO_HOST_ORIGIN` 可用于指定共享的公开嵌入页，留空跟随监听地址。回调域名不是宿主页面地址。
 
 备用 HTTPS 方案仍保留，暂不默认启用：需要时先停止 HTTP，缺少证书再运行 `pnpm setup:local`，然后执行 `pnpm dev:https`，打开 `https://127.0.0.1:3443`。证书需自行信任，程序不会关闭 TLS 校验。两种方式使用同一端口，不能同时运行。
 
@@ -90,10 +111,10 @@ pnpm tunnel:check  # 终端三：验证回调可达性和路径限制
 
 | 项目 | 配置 |
 | --- | --- |
-| SDK JS | `https://cdn.heixi.com/online/merchant-sdk/0.4.0/black-rhino-sdk.iife.js`，代码已固定 |
+| SDK JS | `https://cdn.heixi.com/online/merchant-sdk/<版本>/black-rhino-sdk.iife.js`，由启动命令选定 |
 | 后端 API origin | `https://api.heixi.com`，代码已固定；请求自动拼接 `/api/v1` |
 | AK / SK | `.env.local` 中的 `BLACK_RHINO_ACCESS_KEY` / `BLACK_RHINO_API_KEY`，SK 只留服务端 |
-| 协议版本 | 后端固定 `X-Merchant-Version: 0.4.0` 和 `X-Merchant-AK`，同时发送 Bearer SK |
+| 协议版本 | 后端按启动版本发送 `X-Merchant-Version`、商户 AK 和 Bearer SK |
 | SDK 允许来源 | `https://<your-app-origin>`，与浏览器地址栏 origin 完全一致，不带末尾斜杠 |
 | 算力回调 | `https://<your-callback-origin>/webhooks/credits` |
 | API 结果回调 | `https://<your-callback-origin>/webhooks/generation` |
@@ -128,7 +149,7 @@ SDK/API 使用同一会话确定的用户身份。API `generation.finished` 通�
 
 媒体使用平台提供的完整 HTTPS 地址，不维护 IP 枚举、CDN 白名单或自定义 DNS；保留证书验证、不自动跟随重定向。失败不会伪报保存成功。
 
-本项目没有正式登录或支付系统，用户切换仅用于联调，默认页面没有充值入口。页面代理没有登录限制，只应在联调期间开启；结束后停止 `pnpm tunnel` 或关闭该页面路由。
+通道首页与静态示例可公开浏览。访客连接自己的商户后，才能读取商户数据或提交业务操作。当前用户切换和文件访问都使用该商户已授权的服务。
 
 ## 本机文件与提交范围
 
@@ -154,6 +175,8 @@ node tests/ui-server.ts --verify --https
 ```
 
 测试仅使用合成接口、内存或临时 SQLite。最后两条命令临时占用 3443；运行前应停止示例服务。验证页面编译、用户初始化、会话和私有源码访问限制，不访问正式 CDN/API，不代表线上联通已验收。
+
+F067 的 0.6.0 隔离验收运行 `pnpm test:f067`。该命令先回归 0.4.0，再用主仓交付的测试 SDK、修复后的 OpenAPI 和抖掌柜原页面验证跨域握手、报价、生成与扣退。单独运行 `pnpm test:local-api-pages` 可复测本仓库两张移植页面，覆盖取消及确认报价、结构化剧本修改和最终 MP4。浏览器使用本机 Chrome，平台及供应商使用替身。制品位置和详细结果见[商户验收回执](docs/F067-SDK-060-商户验收回执.md)。
 
 参考：[正式 SDK 文档](https://cdn.heixi.com/online/merchant-sdk/docs/0.4.0/sdk.html)、[正式 API 文档](https://cdn.heixi.com/online/merchant-sdk/docs/0.4.0/api.html)。
 

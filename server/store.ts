@@ -315,6 +315,15 @@ export class Store {
     if (row.user_id !== userId) throw new AppError(403, "结果不属于当前用户");
     return this.presentResult(row);
   }
+  private legacyVideoResult(userId: string, operationId: string) {
+    // 早期 0.6.0 以 eventId 存 reference。重投仍应找到同一用户原有的整片记录。
+    const row = this.db
+      .prepare(
+        "SELECT * FROM results WHERE user_id=? AND source='ORDER_VIDEO' AND json_extract(payload,'$.operationId')=? LIMIT 1",
+      )
+      .get(userId, operationId);
+    return row ? this.presentResult(row) : undefined;
+  }
   saveResult(
     user: User,
     source: string,
@@ -324,10 +333,29 @@ export class Store {
     event?: MerchantEvent,
   ) {
     return this.transaction(() => {
-      const old = this.result(source, reference, user.id);
-      if (old) return old;
-      const hash = event ? digest(event) : "";
-      if (event) this.processed(event.eventId, user.id, hash);
+      const old =
+        this.result(source, reference, user.id) ??
+        (source === "ORDER_VIDEO"
+          ? this.legacyVideoResult(user.id, reference)
+          : undefined);
+      if (event) {
+        const hash = digest(event);
+        if (!this.processed(event.eventId, user.id, hash))
+          this.db
+            .prepare("INSERT INTO events VALUES(?,?,?,?)")
+            .run(event.eventId, user.id, hash, new Date().toISOString());
+      }
+      if (old) {
+        if (
+          source === "ORDER_VIDEO" &&
+          ["clientRequestId", "featureCode", "requestChannel", "status"].some(
+            (key) => old.payload[key] !== payload[key],
+          )
+        ) {
+          throw new AppError(409, "整片原单与已保存的终态通知不一致");
+        }
+        return old;
+      }
       const id = randomUUID();
       this.db
         .prepare("INSERT INTO results VALUES(?,?,?,?,?,?,?,?,?,?)")
@@ -343,10 +371,6 @@ export class Store {
           randomUUID(),
           new Date().toISOString(),
         );
-      if (event)
-        this.db
-          .prepare("INSERT OR IGNORE INTO events VALUES(?,?,?,?)")
-          .run(event.eventId, user.id, hash, new Date().toISOString());
       if (source === "SDK") {
         this.db
           .prepare(
@@ -454,5 +478,21 @@ export class Store {
         body: JSON.parse(String(row.body)),
         response: row.response ? JSON.parse(String(row.response)) : null,
       })) as RequestRecord[];
+  }
+  requestForUser(userId: string, id: string) {
+    const row = this.db
+      .prepare(
+        "SELECT operation,body,response FROM requests WHERE user_id=? AND id=?",
+      )
+      .get(userId, id);
+    return (
+      row && {
+        operation: String(row.operation),
+        body: JSON.parse(String(row.body)) as JsonObject,
+        response: row.response
+          ? (JSON.parse(String(row.response)) as unknown)
+          : undefined,
+      }
+    );
   }
 }

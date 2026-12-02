@@ -178,6 +178,14 @@ export class ResultService {
     )
       this.store.creditEvent(event);
     else if (event.eventType === "generation.finished") {
+      if (
+        event.data.kind === "ORDER_VIDEO" &&
+        this.api.auth.version === "0.6.0"
+      ) {
+        await this.generation(event);
+        this.syncState.complete(user.id, String(event.data.clientRequestId));
+        return;
+      }
       if (event.data.requestChannel === "API") await this.generation(event);
       else if (event.data.requestChannel !== "SDK")
         throw new AppError(502, "未知生成渠道");
@@ -261,7 +269,9 @@ export class ResultService {
           throw new AppError(403, "事件用户或版本不匹配");
         if (
           event.eventType !== "generation.finished" ||
-          event.data.requestChannel !== "SDK"
+          event.data.requestChannel !== "SDK" ||
+          (this.api.auth.version === "0.6.0" &&
+            event.data.kind === "ORDER_VIDEO")
         )
           continue;
         if (event.eventId !== eventId)
@@ -278,6 +288,32 @@ export class ResultService {
     throw new AppError(409, "SDK 历史事件仍在补拉，扫描进度已保存，请重试");
   }
   async generation(event: MerchantEvent) {
+    // 整片事件只通知原单终态，媒体按对应功能的成片查询合同交付。
+    if (
+      event.eventType === "generation.finished" &&
+      event.data.kind === "ORDER_VIDEO" &&
+      this.api.auth.version === "0.6.0"
+    ) {
+      uuid(event.eventId);
+      const operationId = uuid(event.data.operationId);
+      string(event.data.clientRequestId, 64);
+      string(event.data.featureCode, 80);
+      if (
+        !["API", "SDK"].includes(String(event.data.requestChannel)) ||
+        !["COMPLETED", "FAILED"].includes(String(event.data.status)) ||
+        "submissionNo" in event.data
+      )
+        throw resultSaveError(400, "整片终态通知格式错误");
+      const user = this.store.userByExternal(event.externalUserId);
+      return this.store.saveResult(
+        user,
+        "ORDER_VIDEO",
+        operationId,
+        event.data,
+        [],
+        event,
+      );
+    }
     if (
       event.eventType !== "generation.finished" ||
       event.data.requestChannel !== "API"

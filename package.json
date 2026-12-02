@@ -9,16 +9,25 @@
   },
   "scripts": {
     "setup:local": "node scripts/setup.mjs",
-    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.ts",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/index.ts --sdk-latest",
+    "dev:040": "node --disable-warning=ExperimentalWarning --watch server/index.ts --sdk-040",
+    "dev:060": "node --disable-warning=ExperimentalWarning --watch server/index.ts --sdk-060",
     "dev:tunnel": "node scripts/dev-tunnel.mjs",
     "dev:https": "node --disable-warning=ExperimentalWarning --watch server/index.ts --https",
     "typecheck": "vue-tsc --noEmit",
     "check": "biome check .",
     "test": "node --disable-warning=ExperimentalWarning --test tests/*.test.ts tests/*.test.mjs",
     "tunnel": "node scripts/cloudflare.mjs start",
+    "workbench:pair": "node scripts/workbench-pair.mjs",
     "tunnel:token": "node scripts/cloudflare.mjs token",
     "tunnel:config": "node scripts/cloudflare.mjs config",
-    "tunnel:check": "node scripts/cloudflare.mjs check"
+    "tunnel:check": "node scripts/cloudflare.mjs check",
+    "test:f067:pages": "node tests/f067/pages.ts",
+    "test:local-api-pages": "node --disable-warning=ExperimentalWarning --test tests/f067/local-api-pages.mjs",
+    "test:f067:release": "node tests/f067/release.mjs",
+    "test:f067:embed": "node tests/f067/embed.ts",
+    "test:f067": "pnpm run test:compat:040 && node --disable-warning=ExperimentalWarning --test tests/f067/release.mjs tests/f067/sdk-browser.mjs tests/f067/public-host.mjs tests/f067/local-api-pages.mjs tests/f067/pages.ts tests/f067-settlement.test.ts tests/version-060.test.ts tests/host-commerce-060.test.ts",
+    "test:compat:040": "node --disable-warning=ExperimentalWarning --test tests/version-040.test.ts tests/review-040.test.ts tests/config.test.ts tests/sdk-loader.test.ts tests/sdk-current-contract.test.ts"
   },
   "dependencies": {
     "vue": "3.5.38",
@@ -28,6 +37,8 @@
     "@biomejs/biome": "2.5.1",
     "@types/node": "24.13.2",
     "@vitejs/plugin-vue": "6.0.7",
+    "ajv": "8.20.0",
+    "playwright-core": "1.58.2",
     "typescript": "5.9.3",
     "vite": "7.3.5",
     "vue-tsc": "3.3.5"

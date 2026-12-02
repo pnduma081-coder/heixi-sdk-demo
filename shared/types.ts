@@ -1,3 +1,4 @@
+import type { OnlineSdkVersion } from "./sdk-release.ts";
 export type JsonObject = Record<string, unknown>;
 // 商户本人账户快照，与 externalUserId 对应的用户余额无关。
 export type MerchantAccount = {
@@ -100,7 +101,7 @@ export type DemoConfig = {
   sdkMode?: "f065-local";
   apiOrigin?: string;
   sdkScriptUrl?: string;
-  sdkVersion?: string;
+  sdkVersion?: OnlineSdkVersion;
   sdkDocsUrl?: string;
   apiDocsUrl?: string;
   configurationIssues?: string[];

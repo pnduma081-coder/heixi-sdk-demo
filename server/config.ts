@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import {
+  type OnlineSdkVersion,
   onlineApiOrigin,
-  onlineSdkUrl,
-  onlineSdkVersion,
+  resolveSdkVersion,
   sdkDocs,
+  sdkScriptUrl,
 } from "../shared/sdk-release.ts";
 import type { DemoConfig } from "../shared/types.ts";
 import { validAccessKey, validSecretKey } from "./merchant-auth.ts";
@@ -50,13 +51,16 @@ export function resolveConfig({
   callbackOrigin,
   appOrigin,
   directory = root,
+  sdkVersion,
 }: {
   https?: boolean;
   env?: Record<string, string | undefined>;
   callbackOrigin?: string;
   appOrigin?: string;
   directory?: string;
+  sdkVersion?: OnlineSdkVersion;
 } = {}): Config {
+  const version = resolveSdkVersion(sdkVersion ?? env.BLACK_RHINO_SDK_VERSION);
   const apiOrigin = onlineApiOrigin;
   const listenOrigin = https ? httpsHostOrigin : hostOrigin;
   if (appOrigin && exactOrigin(appOrigin, "示例代理入口").protocol !== "https:")
@@ -94,6 +98,7 @@ export function resolveConfig({
     "BLACK_RHINO_API_KEY",
     "BLACK_RHINO_ACCESS_KEY",
     "BLACK_RHINO_HOST_ORIGIN",
+    "BLACK_RHINO_SDK_VERSION",
   ];
   const ignored = Object.keys(env).filter(
     (name) => name.startsWith("BLACK_RHINO_") && !knownVariables.includes(name),
@@ -120,16 +125,22 @@ export function resolveConfig({
       sdkReady: true,
       hostOrigin: pageOrigin,
       sdkApiOrigin,
-      sdkScriptUrl: onlineSdkUrl,
-      sdkVersion: onlineSdkVersion,
-      ...sdkDocs(),
+      sdkScriptUrl: sdkScriptUrl(version),
+      sdkVersion: version,
+      ...sdkDocs(version),
       configurationIssues,
       ...(callbackOrigin ? { callbackOrigin } : {}),
     },
   };
 }
 
-export function loadConfig({ https = false } = {}): Config {
+export function loadConfig({
+  https = false,
+  sdkVersion,
+}: {
+  https?: boolean;
+  sdkVersion?: OnlineSdkVersion;
+} = {}): Config {
   // 仅应用启动加载商户配置，不向 Vite 暴露环境变量。
   const envPath = resolve(root, ".env.local");
   if (existsSync(envPath)) process.loadEnvFile(envPath);
@@ -139,6 +150,7 @@ export function loadConfig({ https = false } = {}): Config {
     : undefined;
   return resolveConfig({
     https,
+    sdkVersion,
     env: process.env,
     callbackOrigin: tunnel?.published ? tunnel.publicOrigin : undefined,
     appOrigin: tunnel?.appPublished ? tunnel.appOrigin : undefined,

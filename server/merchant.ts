@@ -98,12 +98,52 @@ export class MerchantClient {
     }
     return this.send(url, { headers, body, timeoutMs: options.timeoutMs });
   }
+  // 电商视频工具在 query 绑定用户，包括 JSON 写入及无请求体的 POST。
+  // 通用素材上传和 feature-operations 批准继续使用各自的原合同。
+  async videoWorkflow(
+    workflow: "viral-replication" | "short-drama" | "digital-human",
+    path: string,
+    userId: string,
+    method: "GET" | "POST" | "PUT" = "GET",
+    payload?: JsonObject,
+    mediaFormat: "blob" | "stream" = "blob",
+  ) {
+    if (
+      this.auth.version !== "0.6.0" ||
+      !/^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(path) ||
+      (payload && ("externalUserId" in payload || method === "GET"))
+    )
+      throw new AppError(400, "电商视频请求的版本、路径或用户参数错误");
+    const url = new URL(
+      `/api/v1/open/video-workflows/${workflow}/${path}`,
+      this.apiOrigin,
+    );
+    url.searchParams.set("externalUserId", userId);
+    const media =
+      workflow === "digital-human" &&
+      method === "GET" &&
+      /^video\/[a-f0-9-]+\/media$/.test(path);
+    return this.send(url, {
+      method,
+      headers: {
+        ...merchantHeaders(this.key, this.auth),
+        Accept: media
+          ? "video/mp4, application/octet-stream"
+          : "application/json",
+        ...(payload && { "Content-Type": "application/json" }),
+      },
+      body: payload && JSON.stringify(payload),
+      media: media ? mediaFormat : undefined,
+    });
+  }
   private async send(
     url: URL,
     options: {
       headers?: Record<string, string>;
       body?: string | FormData;
       timeoutMs?: number;
+      method?: "GET" | "POST" | "PUT";
+      media?: "blob" | "stream";
     } = {},
   ): Promise<unknown> {
     const { body } = options;
@@ -114,7 +154,7 @@ export class MerchantClient {
     let response: Response;
     try {
       response = await this.transport(url, {
-        method: body === undefined ? "GET" : "POST",
+        method: options.method ?? (body === undefined ? "GET" : "POST"),
         headers,
         body,
         redirect: "error",
@@ -127,6 +167,15 @@ export class MerchantClient {
           ? "商户账户查询无响应，请稍后重新查询"
           : "黑犀 API 无响应；生成结果可能未确定，请先用原请求号查状态，再恢复原请求",
       );
+    }
+    if (options.media && response.ok) {
+      if (
+        !/^(video\/mp4|application\/octet-stream)(;|$)/i.test(
+          response.headers.get("content-type") ?? "",
+        )
+      )
+        throw new AppError(502, "成片接口未返回视频");
+      return options.media === "stream" ? response : response.blob();
     }
     let envelope: JsonObject;
     try {
@@ -154,7 +203,7 @@ export class MerchantClient {
               : 400
           : response.status,
         response.status === 401 || (response.ok && envelope.code === 40100)
-          ? this.auth.version === "0.4.0"
+          ? this.auth.version === "0.4.0" || this.auth.version === "0.6.0"
             ? "商户凭据失效或 AK/SK 不匹配，请检查接入配置与商户状态"
             : "旧版 API 拒绝请求（401），请结合安全详情检查商户凭证、externalUserId、功能授权或 SDK 来源"
           : response.status === 403 || (response.ok && envelope.code === 40300)

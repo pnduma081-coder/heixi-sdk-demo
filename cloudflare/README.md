@@ -33,9 +33,9 @@ cp -n cloudflare/tunnel.example.json cloudflare/tunnel.json
 | 页面（可选） | `appOrigin` 的主机名 | 留空 | `http://127.0.0.1:3443` | `appOrigin` 的主机名 |
 
 - 回调主机只匹配两条 webhook，其他路径保持 404。不要添加覆盖所有路径的路由。
-- 页面主机承载宿主页面、会话接口和 Vite 热更新 WebSocket，本机不需要开启 HTTPS。
+- 页面主机提供整套工作台。操作 API 和文件需要对应商户授权，Vite 开发服务仅在本机开放。
 - Host Header 必须按上表填写，否则本项目会以 403 拒绝回源请求。
-- 页面入口没有登录保护，任何拿到地址的人都能操作示例账户。只在联调期间发布，结束后停止 `pnpm tunnel` 或删除页面路由。
+- 访客直接从页面域名进入「连接我的商户」。本机已运行商户服务的可直接连接；其他设备使用该通道所属商户在服务端执行 `pnpm workbench:pair` 得到的一次性配对码。
 
 发布页面入口后，在黑犀商户设置中把 **SDK 允许来源** 填成 `appOrigin`。回调地址仍使用 `publicOrigin`：
 

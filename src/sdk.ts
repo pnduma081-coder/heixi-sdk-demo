@@ -1,9 +1,15 @@
-import { localSdkPath, onlineSdkUrl } from "../shared/sdk-release.ts";
+import {
+  localSdkPath,
+  type OnlineSdkVersion,
+  onlineSdkUrl,
+  onlineSdkVersion,
+  sdkScriptUrl,
+} from "../shared/sdk-release.ts";
 import { api } from "./api.ts";
 import { localGenerationDecision } from "./f065-local-decision.ts";
 import { approveGeneration } from "./sdk-approval.ts";
 
-// SDK 0.4.0 最新合同：宿主签名与批准；生成结果由内嵌页面展示。
+// 宿主提供签名与批准，生成结果由内嵌页面展示。
 
 export type GenerationDecision =
   | { approvalId: string }
@@ -41,7 +47,10 @@ export type OpenSdk = (input: {
 }) => Promise<SdkInstance>;
 declare global {
   interface Window {
-    BlackRhinoSDK?: { init: (options: SdkOptions) => OpenSdk };
+    BlackRhinoSDK?: {
+      SDK_VERSION?: string;
+      init: (options: SdkOptions) => OpenSdk;
+    };
   }
 }
 let loading: Promise<void> | undefined;
@@ -50,7 +59,11 @@ function loadError(message: string) {
   return Object.assign(new Error(message), { code: "SDK_LOAD_FAILED" });
 }
 // 【SDK 对接点 1】本地模式仅取本机已校验制品，任何失败均不回退 CDN。
-export function loadSdk(source = onlineSdkUrl, mode?: "f065-local") {
+export function loadSdk(
+  source = onlineSdkUrl,
+  mode?: "f065-local",
+  version: OnlineSdkVersion = onlineSdkVersion,
+) {
   const local = mode === "f065-local";
   if (
     local &&
@@ -60,12 +73,27 @@ export function loadSdk(source = onlineSdkUrl, mode?: "f065-local") {
     return Promise.reject(
       loadError("本地模式仅支持 loopback 或已批准的精确tunnel宿主"),
     );
-  if (source !== (local ? localSdkPath : onlineSdkUrl))
+  if (
+    (local && version !== "0.4.0") ||
+    source !== (local ? localSdkPath : sdkScriptUrl(version))
+  )
     return Promise.reject(loadError("SDK 地址未登记，请检查接入配置"));
   if (selectedSource && selectedSource !== source)
     return Promise.reject(loadError("SDK 环境已切换，请完整刷新页面"));
+  const validSdk = () => {
+    const sdk = window.BlackRhinoSDK;
+    return (
+      typeof sdk?.init === "function" &&
+      (sdk.SDK_VERSION === version ||
+        (version === "0.4.0" && sdk.SDK_VERSION === undefined))
+    );
+  };
   if (window.BlackRhinoSDK && selectedSource === source)
-    return Promise.resolve();
+    return validSdk() && loading
+      ? loading
+      : Promise.reject(
+          loadError("已加载的 SDK 与宿主协议版本不符，请完整刷新页面"),
+        );
   if (window.BlackRhinoSDK && !selectedSource)
     return Promise.reject(loadError("页面已存在未知来源 SDK，请完整刷新页面"));
   if (!loading)
@@ -88,8 +116,8 @@ export function loadSdk(source = onlineSdkUrl, mode?: "f065-local") {
       script.referrerPolicy = "no-referrer";
       script.onload = () => {
         clearTimeout(timer);
-        if (typeof window.BlackRhinoSDK?.init === "function") resolve();
-        else fail(`SDK 文件格式不正确：${source}`);
+        if (validSdk()) resolve();
+        else fail(`SDK 文件格式或版本不匹配：${source}`);
       };
       script.onerror = () =>
         fail(`SDK 文件加载失败：${source}；不会切换到其他版本或本地产物`);
@@ -118,6 +146,7 @@ export function createSdkOptions(
     onRecharge: () => void;
     onError: (error: { code: string }) => void;
     localReadOnly?: boolean;
+    sdkVersion?: OnlineSdkVersion;
   },
 ): SdkOptions {
   return {
@@ -135,7 +164,12 @@ export function createSdkOptions(
     onBeforeGenerate: async (request, signal) => {
       if (handlers.localReadOnly)
         return localGenerationDecision(request, signal);
-      const decision = await approveGeneration(actorId, request, signal);
+      const decision = await approveGeneration(
+        actorId,
+        request,
+        signal,
+        handlers.sdkVersion,
+      );
       if (!signal.aborted) handlers.onRefresh();
       return decision;
     },

@@ -5,6 +5,11 @@ const paths: Record<string, string> = {
   layout: "M5 3h14v18H5z M5 9h14 M10 9v12",
   layers: "M12 3L2 8l10 5 10-5-10-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
   video: "M3 5h12v14H3z M15 10l6-4v12l-6-4 M7 9l4 3-4 3z",
+  replica: "M8 8h13v12H8z M4 16H3V4h13v1 M12 11l5 3-5 3z",
+  drama: "M3 8h18v12H3z M3 8l-1-4 18-3 1 4z M7 3l3 3 M13 2l3 3 M9 12l5 3-5 3z",
+  voice:
+    "M10 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M3 21v-2a7 7 0 0 1 14 0v2 M18 7a5 5 0 0 1 0 7 M21 5a8 8 0 0 1 0 11",
+  home: "M3 11l9-8 9 8 M5 10v11h5v-6h4v6h5V10",
   canvas: "M8 8c-5-5-9 5-4 8 4 3 6-5 8-8 4-6 10-1 9 3s-5 7-9 1L8 8z",
   shirt: "M8 3L2 7l3 5 3-2v11h8V10l3 2 3-5-6-4c0 5-8 5-8 0z",
   translate:

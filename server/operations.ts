@@ -1,9 +1,42 @@
+import { commerceActions } from "../shared/commerce.ts";
 import { examples } from "../shared/examples.ts";
 import type { JsonObject, User } from "../shared/types.ts";
-import { AppError, BusinessError, string, uuid } from "./errors.ts";
+import { commerceInput, confirmCommerce, frozenOperation } from "./commerce.ts";
+import { AppError, BusinessError, object, string, uuid } from "./errors.ts";
 import type { MerchantClient } from "./merchant.ts";
 import { saleQuote } from "./sale-ledger.ts";
 import type { Store } from "./store.ts";
+
+// 生成类使用带功能编码的批准入口；辅助操作（包括三个电商视频）使用操作编号。
+const generationFeatures = new Set([
+  "CHARACTER_SHEET_IMAGE",
+  "PROP_SHEET_IMAGE",
+  "VIDEO_PROPOSAL_IMAGE",
+  "COMIC_STORYBOARD",
+  "STORYBOARD_IMAGE",
+]);
+function featureApproval(input: JsonObject, user: User) {
+  const feature = object(input.featureConfirmation);
+  if (input.externalUserId !== user.externalUserId)
+    throw new AppError(403, "报价不属于当前用户");
+  const featureCode = string(feature.featureCode, 64);
+  if (
+    !/^[A-Z][A-Z0-9_]*$/.test(featureCode) ||
+    !Number.isSafeInteger(feature.quoteVersion) ||
+    Number(feature.quoteVersion) < 1 ||
+    typeof feature.inputDigest !== "string" ||
+    !/^[a-f0-9]{64}$/.test(feature.inputDigest) ||
+    !Number.isSafeInteger(input.estimatedCredits) ||
+    Number(input.estimatedCredits) < 0
+  )
+    throw new AppError(400, "功能报价的版本、摘要或售价无效");
+  return {
+    quoteId: uuid(feature.quoteId),
+    featureCode,
+    quoteVersion: Number(feature.quoteVersion),
+    inputDigest: feature.inputDigest,
+  };
+}
 
 export class Operations {
   api: MerchantClient;
@@ -17,41 +50,184 @@ export class Operations {
   async approve(user: User, input: JsonObject) {
     const quoteId = uuid(input.quoteId),
       clientRequestId = string(input.clientRequestId, 64);
+    if (
+      input.featureConfirmation !== undefined &&
+      this.api.auth.version !== "0.6.0"
+    )
+      throw new AppError(400, "功能报价需要 0.6.0 协议");
+    const feature =
+      input.featureConfirmation !== undefined
+        ? featureApproval(input, user)
+        : undefined;
+    const prior =
+      feature && this.store.requestForUser(user.id, clientRequestId);
+    const legacyRetry =
+      prior?.operation === "sdkApproval" &&
+      prior.body.quoteId === quoteId &&
+      !("featureConfirmation" in prior.body);
     const policy = this.store.sales.approvalPolicy(user.id, clientRequestId);
     return this.saved(
       user,
       clientRequestId,
       "sdkApproval",
-      { quoteId, clientRequestId },
+      {
+        quoteId,
+        clientRequestId,
+        ...(feature &&
+          !legacyRetry && {
+            featureConfirmation: feature,
+            estimatedCredits: input.estimatedCredits,
+          }),
+      },
       async (send) => {
-        const quote = this.confirmQuote(
-          user,
+        const snapshot = object(
           await this.api.request(
             `/open/sdk/generation-quotes/${quoteId}`,
             user.externalUserId,
           ),
+        );
+        const quote = this.confirmQuote(
+          user,
+          snapshot,
           clientRequestId,
           quoteId,
         );
-        const approve = () =>
-          send(() =>
-            this.api.request(
-              `/open/sdk/generation-quotes/${quoteId}/approve`,
-              user.externalUserId,
-              {
-                body: {
-                  clientRequestId,
-                  estimatedCredits: quote.estimatedCredits,
-                },
-              },
-            ),
+        if (
+          feature &&
+          (snapshot.feature !== feature.featureCode ||
+            quote.estimatedCredits !== input.estimatedCredits)
+        )
+          throw new BusinessError(
+            "QUOTE_MISMATCH",
+            "功能或售价已变化，请重新确认",
           );
+        const approve = () =>
+          send(async () => {
+            const path = !feature
+              ? `/open/sdk/generation-quotes/${quoteId}/approve`
+              : generationFeatures.has(feature.featureCode)
+                ? `/open/ai-features/${feature.featureCode}/quotes/${feature.quoteId}/approve`
+                : `/open/feature-operations/${feature.quoteId}/approve`;
+            const result = object(
+              await this.api.request(path, user.externalUserId, {
+                body: {
+                  estimatedCredits: quote.estimatedCredits,
+                  ...(feature
+                    ? {
+                        merchantQuoteId: quoteId,
+                        quoteVersion: feature.quoteVersion,
+                        inputDigest: feature.inputDigest,
+                      }
+                    : { clientRequestId }),
+                },
+              }),
+            );
+            if (feature && result.approvalId !== quoteId)
+              throw new AppError(502, "平台批准编号与原报价不匹配");
+            return feature ? { approvalId: quoteId } : result;
+          });
         if (policy === "AUDIT_ONLY") {
           this.store.sales.freezeAudit(user, quote);
           return approve();
         }
         return this.store.sales.withReservation(user, quote, approve);
       },
+      "APPROVED",
+      // 历史请求只冻结了外层报价 ID；首次收到原生版本/摘要时必须由平台重新核验。
+      legacyRetry
+        ? JSON.stringify([feature, input.estimatedCredits])
+        : undefined,
+    );
+  }
+  async commerce(user: User, operation: string, params: JsonObject) {
+    if (this.api.auth.version !== "0.6.0")
+      throw new AppError(400, "电商视频接口需要 0.6.0 协议");
+    if (operation === "confirm" || operation === "status") {
+      const record = this.store.requestForUser(
+        user.id,
+        string(params.clientRequestId, 64),
+      );
+      const action = commerceActions.find(
+        (item) => item.id === record?.operation && item.confirmPath,
+      );
+      if (!action?.operationPath || !record?.response)
+        throw new AppError(404, "未找到当前用户的 API 报价");
+      if (operation === "status") {
+        const { id } = frozenOperation(
+          record.response,
+          string(params.clientRequestId, 64),
+        );
+        const current = object(
+          await this.api.videoWorkflow(
+            action.tool,
+            action.operationPath.replace("{id}", id),
+            user.externalUserId,
+          ),
+        );
+        if (
+          current.id !== id ||
+          current.clientRequestId !== params.clientRequestId
+        )
+          throw new BusinessError(
+            "QUOTE_MISMATCH",
+            "平台返回的原单与当前报价不符",
+          );
+        return current;
+      }
+      // 同一商户用户的同一份冻结报价可以从多个标签页恢复。
+      const key = JSON.stringify([
+        user.id,
+        params.clientRequestId,
+        "commerce-confirm",
+        params.id,
+        params.credits,
+        params.quoteVersion,
+        params.inputDigest,
+      ]);
+      const pending = this.pending.get(key);
+      if (pending) return pending;
+      const confirmation = confirmCommerce(
+        this.api,
+        this.store,
+        user,
+        action,
+        params,
+        record.response,
+      ).finally(() => this.pending.delete(key));
+      this.pending.set(key, confirmation);
+      return confirmation;
+    }
+    const action = commerceActions.find((item) => item.id === operation);
+    if (!action) throw new AppError(400, "未登记的电商视频操作");
+    const { path, body } = commerceInput(action, params);
+    if (action.method === "GET")
+      return this.api.request(
+        `/open/video-workflows/${action.tool}/${path}`,
+        user.externalUserId,
+        { query: body },
+      );
+    const write = () =>
+      this.api.videoWorkflow(
+        action.tool,
+        path,
+        user.externalUserId,
+        action.method,
+        Object.keys(body).length ? body : undefined,
+      );
+    if (!action.confirmPath) return write();
+    const requestId = string(body.clientRequestId, 64);
+    return this.saved(
+      user,
+      requestId,
+      operation,
+      params,
+      (send) =>
+        send(async () => {
+          const q = await write();
+          frozenOperation(q, requestId);
+          return q;
+        }),
+      "QUOTED",
     );
   }
   async call(user: User, operation: string, params: JsonObject) {
@@ -80,14 +256,20 @@ export class Operations {
       throw new AppError(400, "clientRequestId 格式错误");
     const mode = this.store.apiRequestMode(user.id, id);
     if (mode === "direct") {
-      if (this.api.auth.version !== "0.4.0")
-        throw new AppError(400, "直接生成示例要求显式 0.4.0 协议与 AK/SK");
+      if (
+        this.api.auth.version !== "0.4.0" &&
+        this.api.auth.version !== "0.6.0"
+      )
+        throw new AppError(
+          400,
+          "直接生成示例要求显式 0.4.0 或 0.6.0 协议与 AK/SK",
+        );
       return this.saved(user, id, operation, body, async (send) => {
         // 已受理旧请求由 saved 返回原响应；不改写同一请求号的原参数。
         if (operation === "design" && body.contentLanguage === "NONE")
           throw new AppError(
             400,
-            "0.4.0 设计接口须填写实际内容语言（如 zh-CN）；请核对原请求状态后用新请求号提交，不能使用 NONE",
+            "设计接口须填写实际内容语言（如 zh-CN）；请核对原请求状态后用新请求号提交，不能使用 NONE",
           );
         return send(() =>
           this.api.request(path, user.externalUserId, { body }),
@@ -147,6 +329,8 @@ export class Operations {
     work: (
       send: (work: () => Promise<unknown>) => Promise<unknown>,
     ) => Promise<unknown>,
+    successStatus = operation === "sdkApproval" ? "APPROVED" : "ACCEPTED",
+    revalidate?: string,
   ) {
     const old = this.store.startRequest(user.id, id, operation, body);
     if (old !== undefined) {
@@ -155,20 +339,15 @@ export class Operations {
           "QUOTE_MISMATCH",
           "旧批准缺少商户售价快照，请核对原请求状态后重新发起",
         );
-      return Promise.resolve(old);
+      if (!revalidate) return Promise.resolve(old);
     }
-    const key = `${user.id}:${id}`;
+    const key = JSON.stringify([user.id, id, revalidate]);
     const pending = this.pending.get(key);
     if (pending) return pending;
     const attempt = this.store.attempts.begin(user.id, id);
     const promise = work(attempt.send)
       .then((result) => {
-        this.store.finishRequest(
-          user.id,
-          id,
-          result,
-          operation === "sdkApproval" ? "APPROVED" : "ACCEPTED",
-        );
+        this.store.finishRequest(user.id, id, result, successStatus);
         attempt.complete();
         return result;
       })

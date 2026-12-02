@@ -1,4 +1,5 @@
 import { approvalRejectionMessage } from "../shared/approval.ts";
+import type { OnlineSdkVersion } from "../shared/sdk-release.ts";
 import { ApiError, api } from "./api.ts";
 import type { GenerationDecision } from "./sdk.ts";
 
@@ -6,12 +7,19 @@ export async function approveGeneration(
   userId: string,
   request: Record<string, unknown>,
   signal: AbortSignal,
+  version?: OnlineSdkVersion,
 ): Promise<GenerationDecision> {
   try {
     const approval = await api<{ approvalId: string }>("/api/sdk/approve", {
       body: {
         quoteId: request.quoteId,
         clientRequestId: request.clientRequestId,
+        ...(version === "0.6.0" &&
+          request.featureConfirmation !== undefined && {
+            featureConfirmation: request.featureConfirmation,
+            estimatedCredits: request.estimatedCredits,
+            externalUserId: request.externalUserId,
+          }),
       },
       userId,
       signal,

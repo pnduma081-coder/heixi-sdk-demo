@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
+import { Writable } from "node:stream";
 import type { Config } from "./config.ts";
 import { checkConnection, sdkSignature } from "./connection.ts";
 import { AppError, BusinessError, object, string, uuid } from "./errors.ts";
@@ -7,6 +8,11 @@ import { sendFile } from "./file-response.ts";
 import type { MerchantClient } from "./merchant.ts";
 import type { Operations } from "./operations.ts";
 import type { ResultService } from "./results.ts";
+import {
+  merchantWorkspaceControls,
+  type SdkWorkbench,
+  workbenchEndpoints,
+} from "./sdk-workbench.ts";
 import type { Store } from "./store.ts";
 import { WebhookKeys } from "./webhook-keys.ts";
 
@@ -47,12 +53,183 @@ export function errorResponse(res: ServerResponse, error: unknown) {
     error instanceof AppError ? error.status : 500,
   );
 }
+const operatorCookie = "__Host-merchant_workspace";
+function cookieValue(req: IncomingMessage, name: string) {
+  return req.headers.cookie
+    ?.split(";")
+    .map((item) => item.trim())
+    .find((item) => item.startsWith(`${name}=`))
+    ?.slice(name.length + 1);
+}
+function bearer(req: IncomingMessage) {
+  return /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
+    req.headers.authorization ?? "",
+  )?.[1];
+}
+function workspaceCors(
+  res: ServerResponse,
+  origin: string,
+  privateNetwork: boolean,
+) {
+  res.setHeader("Access-Control-Allow-Origin", origin);
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, HEAD, OPTIONS");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "authorization, content-type, x-demo-user, range",
+  );
+  res.setHeader(
+    "Access-Control-Expose-Headers",
+    "content-type, content-length, content-disposition, content-range, accept-ranges",
+  );
+  if (privateNetwork)
+    res.setHeader("Access-Control-Allow-Private-Network", "true");
+}
+
+type OperatorAccess = { session: string } | "handled" | undefined;
+async function operatorAccess(
+  req: IncomingMessage,
+  res: ServerResponse,
+  path: string,
+  config: Config,
+  store: Store,
+  workbench: SdkWorkbench,
+  directLoopback: boolean,
+): Promise<OperatorAccess> {
+  const host = config.public.hostOrigin;
+  const publicHost = req.headers.host === new URL(host).host;
+  const control = merchantWorkspaceControls.has(path);
+  const apiRoute = path.startsWith("/api/") || path.startsWith("/files/");
+  const localCode = path === "/merchant-workspace/pair-code";
+  if (
+    apiRoute &&
+    req.headers.origin &&
+    req.headers.origin !== config.listenOrigin &&
+    req.headers.origin !== host
+  )
+    throw new AppError(403, "工作台来源不匹配");
+  if (
+    !control &&
+    (!apiRoute ||
+      (!publicHost &&
+        !req.headers.authorization &&
+        req.headers.origin !== host))
+  )
+    return;
+  res.setHeader("Cache-Control", "private, no-store");
+  // A forwarded request rewritten to a loopback Host must never mint or use a
+  // local operator grant. startDemo passes true only for its direct listener.
+  if (
+    (!directLoopback && !publicHost) ||
+    ((localCode || path === "/merchant-workspace/connect") &&
+      !directLoopback) ||
+    ([
+      "/merchant-workspace/pair",
+      "/merchant-workspace/activate",
+      "/merchant-workspace/resume",
+    ].includes(path) &&
+      !publicHost)
+  ) {
+    res.writeHead(404).end();
+    return "handled";
+  }
+  const key =
+    req.headers.authorization !== undefined
+      ? bearer(req)
+      : publicHost
+        ? cookieValue(req, operatorCookie)
+        : undefined;
+  if (
+    !control &&
+    !key &&
+    req.headers.authorization === undefined &&
+    req.method !== "OPTIONS"
+  ) {
+    if (publicHost) {
+      res.writeHead(404).end(); // Anonymous public API has no cookie/session bootstrap.
+      return "handled";
+    }
+    throw new AppError(403, "本机接口需要商户工作台授权");
+  }
+  const expectedOrigin = localCode ? config.listenOrigin : host;
+  const sameSiteRead =
+    publicHost &&
+    ["GET", "HEAD"].includes(req.method ?? "") &&
+    !req.headers.origin &&
+    (!req.headers["sec-fetch-site"] ||
+      ["none", "same-origin"].includes(String(req.headers["sec-fetch-site"])));
+  if (!sameSiteRead && req.headers.origin !== expectedOrigin)
+    throw new AppError(403, "工作台来源不匹配");
+  if (!localCode) workspaceCors(res, host, directLoopback);
+  if (req.method === "OPTIONS") {
+    res.writeHead(204).end();
+    return "handled";
+  }
+  if (control && req.method !== "POST")
+    throw new AppError(405, "工作台连接接口仅支持 POST");
+  if (
+    localCode ||
+    path === "/merchant-workspace/connect" ||
+    path === "/merchant-workspace/pair"
+  ) {
+    if (!config.public.apiReady)
+      throw new AppError(503, "商户后端尚未配置有效格式的 AK/SK");
+    if (localCode) json(res, workbench.issuePairCode());
+    else {
+      if (path === "/merchant-workspace/pair") {
+        let data: unknown;
+        try {
+          data = JSON.parse((await rawBody(req, 1024)).toString("utf8"));
+        } catch (error) {
+          if (error instanceof AppError) throw error;
+          throw new AppError(400, "配对码请求格式错误");
+        }
+        workbench.consumePairCode(object(data).code);
+      }
+      json(res, workbench.issueOperator(store.newSession(store.users()[0].id)));
+    }
+    return "handled";
+  }
+  // A supplied, invalid Bearer must not fall back to another operator's cookie.
+  const token = key ?? "";
+  const pass = workbench.operator(token);
+  if (!store.session(pass.session))
+    throw new AppError(401, "商户工作台会话已过期");
+  if (path === "/api/sdk/workspace")
+    throw new AppError(403, "SDK 接力凭据只在原本机工作台签发");
+  if (!control) return { session: pass.session };
+  const cookie = (value: string, seconds: number) =>
+    `${operatorCookie}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${seconds}`;
+  if (path === "/merchant-workspace/activate") {
+    if (!bearer(req)) throw new AppError(401, "激活设备需要商户工作台凭据");
+    res.setHeader(
+      "Set-Cookie",
+      cookie(token, Math.max(1, Math.ceil((pass.expires - Date.now()) / 1000))),
+    );
+    json(res, { activated: true });
+  } else if (path === "/merchant-workspace/resume") {
+    if (
+      !cookieValue(req, operatorCookie) ||
+      cookieValue(req, operatorCookie) !== token
+    )
+      throw new AppError(401, "此设备尚未激活工作台");
+    json(res, { token, issuer: workbench.issuer });
+  } else if (path === "/merchant-workspace/logout") {
+    workbench.disconnect(token);
+    if (publicHost && cookieValue(req, operatorCookie) === token)
+      res.setHeader("Set-Cookie", cookie("", 0));
+    json(res, { disconnected: true });
+  }
+  return "handled";
+}
+
 export function createHandler(
   config: Config,
   store: Store,
   api: MerchantClient,
   operations: Operations,
   results: ResultService,
+  workbench?: SdkWorkbench,
 ) {
   const hostOrigin = config.public.hostOrigin;
   // 页面代理启用时，SDK 宿主页是代理 HTTPS origin；本机回源地址仍可用于管理页面和 API 调试。
@@ -69,12 +246,20 @@ export function createHandler(
   return async (
     req: IncomingMessage,
     res: ServerResponse,
+    directLoopback = false,
   ): Promise<boolean> => {
     const url = new URL(req.url || "/", hostOrigin),
-      path = url.pathname;
+      splitHost =
+        workbench &&
+        config.public.sdkMode !== "f065-local" &&
+        config.listenOrigin !== hostOrigin,
+      workspace = splitHost && Object.hasOwn(workbenchEndpoints, req.url ?? "");
+    const path = workspace ? workbenchEndpoints[url.pathname] : url.pathname;
     const webhook =
       path === "/webhooks/credits" || path === "/webhooks/generation";
     if (
+      !workspace &&
+      !(splitHost && merchantWorkspaceControls.has(path)) &&
       !path.startsWith("/api/") &&
       !path.startsWith("/files/") &&
       !path.startsWith("/webhooks/")
@@ -127,8 +312,80 @@ export function createHandler(
       const pageOrigin =
         pageOrigins.find((item) => new URL(item).host === req.headers.host) ||
         hostOrigin;
+      const operator =
+        splitHost && !workspace
+          ? await operatorAccess(
+              req,
+              res,
+              path,
+              config,
+              store,
+              workbench,
+              directLoopback,
+            )
+          : undefined;
+      if (operator === "handled") return true;
+      const operatorSession = operator ? operator.session : undefined;
+      let workspaceUser: ReturnType<Store["session"]> = null;
+      if (workspace && workbench) {
+        if (req.headers.origin !== hostOrigin)
+          throw new AppError(403, "SDK 宿主来源不匹配");
+        res.setHeader("Access-Control-Allow-Origin", hostOrigin);
+        res.setHeader("Vary", "Origin");
+        if (req.method === "OPTIONS") {
+          res
+            .writeHead(204, {
+              "Access-Control-Allow-Methods": "POST",
+              "Access-Control-Allow-Headers":
+                "authorization, content-type, x-demo-user",
+              "Access-Control-Allow-Private-Network": "true",
+            })
+            .end();
+          return true;
+        }
+        if (req.method !== "POST") throw new AppError(405, "仅支持 POST");
+        const key =
+          /^Bearer ([A-Za-z0-9_-]{43})$/.exec(
+            req.headers.authorization ?? "",
+          )?.[1] ?? "";
+        const redeem = path === "/merchant-workspace/redeem";
+        const pass = workbench.resolve(key, redeem);
+        workspaceUser = store.session(pass.session);
+        if (!workspaceUser || workspaceUser.id !== pass.user)
+          throw new AppError(401, "本机用户已变更，请重新进入工作台");
+        if (redeem) {
+          json(res, { token: workbench.redeem(key) });
+          return true;
+        }
+        if (path === "/api/config") {
+          json(res, {
+            sdkVersion: config.public.sdkVersion,
+            sdkScriptUrl: config.public.sdkScriptUrl,
+            sdkApiOrigin: config.public.sdkApiOrigin,
+            hostOrigin,
+            sdkReady: true,
+            apiReady: config.public.apiReady,
+            callbacksReady: false,
+            missing: [],
+          });
+          return true;
+        }
+        if (path === "/api/session") {
+          const user = { id: workspaceUser.id, name: workspaceUser.name };
+          json(res, {
+            user,
+            users: [user],
+            ledger: [],
+            requests: [],
+            results: [],
+          });
+          return true;
+        }
+      }
       const fileHead = req.method === "HEAD" && path.startsWith("/files/");
       if (
+        !workspace &&
+        !operatorSession &&
         req.method !== "GET" &&
         !fileHead &&
         req.headers.origin !== pageOrigin
@@ -138,12 +395,10 @@ export function createHandler(
         json(res, config.public);
         return true;
       }
-      const token = req.headers.cookie
-        ?.split(";")
-        .map((item) => item.trim())
-        .find((item) => item.startsWith(`${sessionCookieName}=`))
-        ?.slice(sessionCookieName.length + 1);
-      let user = store.session(token);
+      const token = operatorSession ?? cookieValue(req, sessionCookieName);
+      let user = workspaceUser ?? store.session(token);
+      if (operatorSession && !user)
+        throw new AppError(401, "商户工作台会话已过期");
       const setSession = (userId: string) =>
         res.setHeader(
           "Set-Cookie",
@@ -182,6 +437,27 @@ export function createHandler(
           if (!/^GS[A-Za-z0-9-]{1,62}$/.test(no))
             throw new AppError(400, "受理号格式错误");
           json(res, { result: store.resultForSubmission(user.id, no) || null });
+        } else if (
+          path.startsWith("/api/commerce/media/") &&
+          api.auth.version === "0.6.0"
+        ) {
+          const id = uuid(path.slice("/api/commerce/media/".length));
+          const media = await api.videoWorkflow(
+            "digital-human",
+            `video/${id}/media`,
+            user.externalUserId,
+            "GET",
+            undefined,
+            "stream",
+          );
+          if (!(media instanceof Response) || !media.body)
+            throw new AppError(502, "未取得成片数据");
+          res.writeHead(200, {
+            "Content-Type": "video/mp4",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          await media.body.pipeTo(Writable.toWeb(res));
         } else if (path.startsWith("/files/")) {
           const id = path.slice(7);
           if (!/^[a-f0-9]{64}$/.test(id)) throw new AppError(404, "文件不存在");
@@ -191,11 +467,16 @@ export function createHandler(
         return true;
       }
       if (req.method !== "POST") throw new AppError(405, "请求方法不支持");
-      if (path === "/api/materials/image") {
-        const bytes = await rawBody(req, 20 * 1024 * 1024);
+      const videoUpload = path === "/api/materials/video";
+      const replicaImage = path === "/api/materials/replica-image";
+      if (
+        path === "/api/materials/image" ||
+        (api.auth.version === "0.6.0" && (videoUpload || replicaImage))
+      ) {
+        const bytes = await rawBody(req, (videoUpload ? 51 : 20) * 1024 * 1024);
         const contentType = req.headers["content-type"] || "";
         if (!contentType.startsWith("multipart/form-data;"))
-          throw new AppError(400, "需要 multipart 图片上传");
+          throw new AppError(400, "需要 multipart 文件上传");
         const form = await new Request(hostOrigin, {
           method: "POST",
           headers: { "Content-Type": contentType },
@@ -205,14 +486,29 @@ export function createHandler(
         if (
           !(file instanceof File) ||
           [...form.keys()].length !== 1 ||
-          !file.type.startsWith("image/")
+          !(videoUpload
+            ? file.type === "video/mp4" && file.size <= 50 * 1024 * 1024
+            : file.type.startsWith("image/"))
         )
-          throw new AppError(400, "请选择单个图片文件");
+          throw new AppError(
+            400,
+            videoUpload
+              ? "请选择不超过 50 MB 的 MP4 参考视频"
+              : "请选择单个图片文件",
+          );
         json(
           res,
-          await api.request("/open/materials/images", user.externalUserId, {
-            file,
-          }),
+          await api.request(
+            videoUpload
+              ? "/open/materials/videos"
+              : replicaImage
+                ? "/open/video-workflows/viral-replication/images"
+                : "/open/materials/images",
+            user.externalUserId,
+            {
+              file,
+            },
+          ),
         );
         return true;
       }
@@ -223,7 +519,17 @@ export function createHandler(
         if (error instanceof AppError) throw error;
         throw new AppError(400, "JSON 格式错误");
       }
-      if (path === "/api/events/sync" || path === "/api/events/retry") {
+      if (
+        path === "/api/sdk/workspace" &&
+        workbench &&
+        token &&
+        config.public.apiReady &&
+        pageOrigin === config.listenOrigin &&
+        pageOrigin !== hostOrigin &&
+        req.headers["x-demo-user"] === user.id
+      ) {
+        json(res, workbench.issue(token, user.id));
+      } else if (path === "/api/events/sync" || path === "/api/events/retry") {
         if (path === "/api/events/retry") results.inbox.retry(user.id);
         json(res, await results.syncEvents(user));
       } else if (path === "/api/connection/check") {
@@ -240,6 +546,7 @@ export function createHandler(
         // 示例用户切换保留会话 Cookie；另一标签页的旧轮询不会因旧 Token
         // 失效而创建默认 A 会话，覆盖用户刚完成的选择。业务请求仍核对 X-Demo-User。
         const selected = store.selectSessionUser(token, string(body.userId));
+        if (token && selected.id !== user.id) workbench?.revoke(token);
         json(res, selected);
       } else if (path === "/api/users")
         json(res, store.addUser(string(body.name, 80)));
@@ -267,6 +574,16 @@ export function createHandler(
       } else if (path === "/api/sdk/result") {
         await results.sdk(user, uuid(body.eventId));
         json(res, { received: true });
+      } else if (path === "/api/commerce") {
+        const operation = string(body.operation);
+        json(
+          res,
+          await operations.commerce(user, operation, object(body.params)),
+        );
+        if (operation === "confirm") {
+          results.syncState.watch(user.id);
+          results.onActivity?.(user.id);
+        }
       } else if (path === "/api/call") {
         try {
           json(

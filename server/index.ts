@@ -10,7 +10,11 @@ import {
 } from "node:https";
 import { resolve } from "node:path";
 import { createServer as createViteServer } from "vite";
-import { localSdkPath, onlineSdkVersion } from "../shared/sdk-release.ts";
+import {
+  localSdkPath,
+  resolveSdkVersion,
+  startupSdkVersion,
+} from "../shared/sdk-release.ts";
 import { type Config, loadConfig, root } from "./config.ts";
 import { EventPoller } from "./event-poller.ts";
 import { localReadTransport } from "./f065-local.ts";
@@ -18,7 +22,13 @@ import { createHandler, errorResponse } from "./http.ts";
 import { MediaStore } from "./media.ts";
 import { MerchantClient } from "./merchant.ts";
 import { Operations } from "./operations.ts";
+import { createPublicHost, isForwarded } from "./public-host.ts";
 import { ResultService } from "./results.ts";
+import {
+  merchantWorkspaceControls,
+  SdkWorkbench,
+  workbenchEndpoints,
+} from "./sdk-workbench.ts";
 import { Store } from "./store.ts";
 
 export function createFrontendServer(
@@ -64,6 +74,13 @@ export async function startDemo(
     throw new Error("请先运行 pnpm setup:local 准备本地证书");
   const local = config.public.sdkMode === "f065-local";
   if (local && !config.localSdk) throw new Error("本地 SDK 制品缺失");
+  const listenHost = new URL(listenOrigin).host;
+  const pageHost = new URL(hostOrigin).host;
+  const workbench = new SdkWorkbench();
+  const publicPage =
+    pageHost !== listenHost
+      ? await createPublicHost(workbench.issuer, config.public.sdkVersion)
+      : undefined;
   const store = new Store(resolve(config.dataDir, "demo.sqlite"));
   const api = new MerchantClient(
     config.apiOrigin,
@@ -76,7 +93,7 @@ export async function startDemo(
         )
       : fetch,
     {
-      version: onlineSdkVersion,
+      version: local ? "0.4.0" : resolveSdkVersion(config.public.sdkVersion),
       accessKey: config.accessKey,
     },
   );
@@ -91,6 +108,7 @@ export async function startDemo(
     api,
     new Operations(api, store),
     results,
+    workbench,
   );
   const listener: RequestListener = (req, res) => {
     // 仅原回调域名的既有credits路径接受新增入口，不能把它当作宿主页来源。
@@ -111,6 +129,34 @@ export async function startDemo(
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
+    const publicRequest = publicPage && req.headers.host === pageHost;
+    let path: string;
+    try {
+      path = new URL(req.url ?? "/", hostOrigin).pathname;
+    } catch {
+      res.writeHead(400).end();
+      return;
+    }
+    const workspaceRoute =
+      !local &&
+      (Object.hasOwn(workbenchEndpoints, req.url ?? "") ||
+        merchantWorkspaceControls.has(path) ||
+        path.startsWith("/api/") ||
+        path.startsWith("/files/"));
+    if (publicRequest && !workspaceRoute) {
+      void publicPage(req, res).catch((error) => errorResponse(res, error));
+      return;
+    }
+    const callback =
+      req.method === "POST" &&
+      (req.url === "/webhooks/credits" || req.url === "/webhooks/generation");
+    if (isForwarded(req) && req.headers.host !== pageHost && !callback) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.setHeader("Content-Security-Policy", "frame-ancestors 'none'");
+    if (req.headers.host === listenHost && !isForwarded(req))
+      res.setHeader("Referrer-Policy", "strict-origin");
     if (
       local &&
       new URL(req.url || "/", hostOrigin).pathname === localSdkPath
@@ -126,9 +172,19 @@ export async function startDemo(
       res.end(req.method === "HEAD" ? undefined : config.localSdk?.bytes);
       return;
     }
-    void handle(req, res)
+    const directLoopback =
+      req.headers.host === listenHost &&
+      !isForwarded(req) &&
+      ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(
+        req.socket.remoteAddress ?? "",
+      ) &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(
+        new URL(listenOrigin).hostname,
+      );
+    void handle(req, res, directLoopback)
       .then((handled) => {
-        if (!handled) vite.middlewares(req, res);
+        if (!handled && publicRequest) res.writeHead(404).end();
+        else if (!handled) vite.middlewares(req, res);
       })
       .catch((error) => errorResponse(res, error));
   };
@@ -138,7 +194,18 @@ export async function startDemo(
         listener,
       )
     : createHttpServer(listener);
-  const vite = await createFrontendServer(server, hostOrigin);
+  // Only direct workbench connections may reach the development WebSocket.
+  const localUpgrades = createHttpServer();
+  const vite = await createFrontendServer(localUpgrades, listenOrigin);
+  server.on("upgrade", (req, socket, head) => {
+    if (
+      req.headers.host === listenHost &&
+      req.headers.origin === listenOrigin &&
+      !isForwarded(req)
+    )
+      localUpgrades.emit("upgrade", req, socket, head);
+    else socket.destroy();
+  });
   server.requestTimeout = 120_000;
   await new Promise<void>((ready, reject) => {
     server.once("error", reject);
@@ -147,15 +214,22 @@ export async function startDemo(
       "127.0.0.1",
       () => {
         ready();
-        console.info(`打开黑犀示例页面：${hostOrigin}`);
-        console.info(`本机回源监听：${listenOrigin}`);
+        console.info(
+          `商户工作台（SDK ${config.public.sdkVersion}）：${hostOrigin}/`,
+        );
+        if (hostOrigin !== listenOrigin)
+          console.info(`本机回源监听：${listenOrigin}`);
+        if (publicPage && !local && config.public.apiReady)
+          console.info(
+            "其他设备连接此商户：在本机终端运行 pnpm workbench:pair 获取一次性配对码。",
+          );
         for (const issue of config.public.configurationIssues || [])
           console.info(issue);
         console.info(
           config.public.missing.length
             ? `待填写配置：${config.public.missing.join(", ")}`
             : config.public.apiReady
-              ? "AK/SK 格式有效；API 事件由服务端轮询，SDK 回调仍须配置"
+              ? "AK/SK 格式有效；可在接入设置中检测商户鉴权"
               : "AK/SK 格式无效，API 调用与后台同步未启用",
         );
       },
@@ -195,6 +269,7 @@ if (process.argv[1] === import.meta.filename) {
   const { stop } = await startDemo(
     loadConfig({
       https: process.argv.includes("--https"),
+      sdkVersion: startupSdkVersion(process.argv),
     }),
   );
   for (const signal of ["SIGINT", "SIGTERM"])

@@ -23,6 +23,8 @@ import { imageCapability, imageOptions } from "./model-options.ts";
 import { requestStatusLabel } from "./request-status.ts";
 import { ResultWatcher } from "./result-watcher.ts";
 
+import WorkbenchFile from "./WorkbenchFile.vue";
+
 const props = defineProps<{
   session: SessionState;
   ready: boolean;
@@ -414,7 +416,9 @@ onBeforeUnmount(() => {
         <article v-for="result in results" :key="result.id" class="api-test-result">
           <div class="actions"><strong>{{ result.files.length ? '已保存' : '已保存终态' }}</strong><span class="pill">{{ result.status }}</span></div>
           <p class="hint">{{ new Date(result.createdAt).toLocaleString() }} · {{ result.submissionNo }}</p>
-          <template v-for="file in result.files" :key="file.id"><a v-if="file.contentType.startsWith('image/')" :href="`/files/${file.id}`" target="_blank" rel="noreferrer"><img :src="`/files/${file.id}`" alt="API 生成并保存的主图" /></a><p class="hint">本地文件 · {{ Math.ceil(file.bytes / 1024) }} KiB</p></template>
+          <template v-for="file in result.files" :key="file.id"><WorkbenchFile v-if="file.contentType.startsWith('image/')" v-slot="{ url }" :path="`/files/${file.id}`" kind="image">
+            <a :href="url" target="_blank" rel="noreferrer"><img :src="url" alt="API 生成并保存的主图" /></a>
+          </WorkbenchFile><p class="hint">本地文件 · {{ Math.ceil(file.bytes / 1024) }} KiB</p></template>
           <p v-if="!result.files.length">本次没有可展示的图片，请查看生成状态后再试。</p>
         </article>
       </section>

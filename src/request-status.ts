@@ -5,5 +5,6 @@ const labels: Record<string, string> = {
   UNCONFIRMED: "结果未确认",
   ACCEPTED: "已受理",
   APPROVED: "已批准",
+  QUOTED: "已报价",
 };
 export const requestStatusLabel = (status: string) => labels[status] || status;

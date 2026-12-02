@@ -53,7 +53,7 @@ export async function checkConnection(
       run: () => api.request("/open/history", userId, { timeoutMs: 5000 }),
       success: "当前服务端 Key 已通过商户 API 请求。",
       unauthorized:
-        api.auth.version === "0.4.0"
+        api.auth.version === "0.4.0" || api.auth.version === "0.6.0"
           ? "当前 API 服务拒绝此商户凭证。请检查 AK/SK 是否匹配、完整 Key 是否属于下方 API 所在环境、是否已撤销，以及商户、所属会员与站点是否启用；修改 Key 后须重启本项目。"
           : "旧版 API 的 401 也可能表示缺少 externalUserId 或功能授权。请结合安全详情核对商户凭证、参数与授权，不能只据此判断 Key 已失效。",
     },

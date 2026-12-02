@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { onlineSdkUrl } from "../shared/sdk-release.ts";
+import { onlineSdkUrl, sdkScriptUrl } from "../shared/sdk-release.ts";
 import { loadSdk } from "../src/sdk.ts";
 
 test("CDN SDK loader retries the same release, rejects source mixing and never falls back", async () => {
@@ -35,6 +35,7 @@ test("CDN SDK loader retries the same release, rejects source mixing and never f
       loadSdk("https://unconfigured.example/sdk.js"),
       /未登记/,
     );
+    await assert.rejects(loadSdk(sdkScriptUrl("0.6.0")), /未登记/);
     fakeWindow.BlackRhinoSDK = { init() {} };
     await assert.rejects(loadSdk(onlineSdkUrl), /未知来源/);
     delete fakeWindow.BlackRhinoSDK;
@@ -50,6 +51,10 @@ test("CDN SDK loader retries the same release, rejects source mixing and never f
     scripts[1].onload?.();
     await retry;
     await loadSdk(onlineSdkUrl);
+    await assert.rejects(
+      loadSdk(sdkScriptUrl("0.6.0"), undefined, "0.6.0"),
+      /SDK 环境已切换/,
+    );
     await assert.rejects(loadSdk("/vendor/black-rhino-sdk.iife.js"), /未登记/);
     assert.deepEqual(
       scripts.map((script) => script.src),

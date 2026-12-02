@@ -3,9 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   documentationVersions,
   type MerchantVersion,
-  onlineSdkUrl,
   onlineSdkVersion,
   sdkDocs,
+  sdkScriptUrl,
 } from "../shared/sdk-release.ts";
 import type {
   ConnectionReport,
@@ -18,6 +18,8 @@ import Icon from "./AppIcon.vue";
 import { api, message, pretty } from "./api.ts";
 import EventFailures from "./EventFailures.vue";
 import { loadSdk } from "./sdk.ts";
+
+import WorkbenchFile from "./WorkbenchFile.vue";
 
 const props = defineProps<{
   section: string;
@@ -65,9 +67,14 @@ async function readMerchantAccount() {
     accountLoading.value = false;
   }
 }
-const documentVersion = ref<MerchantVersion>(onlineSdkVersion);
+const activeVersion = computed(
+  () => props.config.sdkVersion ?? onlineSdkVersion,
+);
+const documentVersion = ref<MerchantVersion>(activeVersion.value);
 const docs = computed(() => sdkDocs(documentVersion.value));
-const sdkAddress = onlineSdkUrl;
+const sdkAddress = computed(
+  () => props.config.sdkScriptUrl ?? sdkScriptUrl(activeVersion.value),
+);
 const sdkLoading = ref(false),
   sdkLoaded = ref(false),
   sdkLoadError = ref("");
@@ -75,7 +82,7 @@ async function checkSdkFile() {
   sdkLoading.value = true;
   sdkLoadError.value = "";
   try {
-    await loadSdk(sdkAddress);
+    await loadSdk(sdkAddress.value, props.config.sdkMode, activeVersion.value);
     sdkLoaded.value = true;
   } catch (error) {
     sdkLoadError.value =
@@ -113,9 +120,13 @@ const works = computed(() =>
   props.session.results.filter(
     (work) =>
       filter.value === "all" ||
-      (filter.value === "text"
-        ? !work.files.length
-        : work.files.some((file) => file.contentType.startsWith(filter.value))),
+      (work.source === "ORDER_VIDEO"
+        ? filter.value === "video"
+        : filter.value === "text"
+          ? !work.files.length
+          : work.files.some((file) =>
+              file.contentType.startsWith(filter.value),
+            )),
   ),
 );
 const types: Record<string, string> = {
@@ -128,11 +139,14 @@ const types: Record<string, string> = {
 };
 const status: Record<string, string> = {
   SUCCEEDED: "已完成",
+  COMPLETED: "已完成",
   PARTIAL: "部分完成",
   FAILED: "生成失败",
   APPLIED: "已应用",
 };
 function textOf(work: StoredResult) {
+  if (work.source === "ORDER_VIDEO")
+    return `视频订单 ${work.payload.operationId}`;
   const items =
     work.source === "APPLY" ? work.payload.items : work.payload.tasks;
   if (!Array.isArray(items)) return "已保存的创作内容";
@@ -183,9 +197,13 @@ onBeforeUnmount(() => {
       <p class="hint">这里展示 API 生成及此前已保存的作品。SDK 新生成结果在创作页面内展示和恢复。</p>
       <div class="page-heading"><div><h1>我的作品</h1><p>已保存到当前平台的创作结果，按用户独立管理。</p></div><button @click="emit('refresh')"><Icon name="refresh" />刷新作品</button></div>
       <div class="tabs"><button v-for="[id, title] in [['all', '全部作品'], ['image', '图片'], ['video', '视频'], ['text', '文本']]" :key="id" :class="{ active: filter === id }" @click="filter = id">{{ title }}</button></div>
-      <div v-if="works.length" class="works-grid"><article v-for="work in works" :key="work.id" class="work-card"><button class="work-preview" @click="selected = work"><img v-if="work.files[0]?.contentType.startsWith('image/')" :src="`/files/${work.files[0].id}`" alt="作品预览" /><span v-else-if="work.files[0]?.contentType.startsWith('video/')" class="video-preview"><Icon name="video" />视频作品</span><span v-else class="text-preview">{{ textOf(work) }}</span></button><div class="work-info"><strong>{{ work.source === 'APPLY' ? '已应用作品' : '生成作品' }}</strong><span class="pill">{{ status[work.status] || work.status }}</span><small>{{ new Date(work.createdAt).toLocaleString() }}</small><button @click="selected = work">查看作品 <Icon name="arrow" /></button></div></article></div>
+      <div v-if="works.length" class="works-grid"><article v-for="work in works" :key="work.id" class="work-card"><button class="work-preview" @click="selected = work"><WorkbenchFile v-if="work.files[0]?.contentType.startsWith('image/')" v-slot="{ url }" :path="`/files/${work.files[0].id}`" kind="image" thumbnail><img :src="url" alt="作品预览" loading="lazy" /></WorkbenchFile><span v-else-if="work.files[0]?.contentType.startsWith('video/')" class="video-preview"><Icon name="video" />视频作品</span><span v-else class="text-preview">{{ textOf(work) }}</span></button><div class="work-info"><strong>{{ work.source === 'APPLY' ? '已应用作品' : '生成作品' }}</strong><span class="pill">{{ status[work.status] || work.status }}</span><small>{{ new Date(work.createdAt).toLocaleString() }}</small><button @click="selected = work">查看作品 <Icon name="arrow" /></button></div></article></div>
       <div v-else class="empty-state"><span class="state-symbol"><Icon name="folder" /></span><h2>开始你的第一份创作</h2><p>生成并保存后，作品会出现在这里。</p><RouterLink class="button primary" to="/create/main-image">去创作 <Icon name="arrow" /></RouterLink></div>
-      <Teleport to="body"><div v-if="selected" class="modal-backdrop" @click.self="selected = undefined"><section class="modal work-modal" role="dialog" aria-modal="true" aria-labelledby="work-title"><div class="modal-heading"><h2 id="work-title">作品详情</h2><button class="icon-button" aria-label="关闭作品详情" @click="selected = undefined"><Icon name="close" /></button></div><div v-for="file in selected.files" :key="file.id" class="work-file"><img v-if="file.contentType.startsWith('image/')" :src="`/files/${file.id}`" :alt="file.name" /><video v-else :src="`/files/${file.id}`" controls preload="metadata"><track kind="captions" /></video><a :href="`/files/${file.id}`" target="_blank" rel="noreferrer">打开文件 · {{ Math.ceil(file.bytes / 1024) }} KiB</a></div><p class="text-content" v-if="!selected.files.length">{{ textOf(selected) }}</p><details><summary>记录详情</summary><pre>{{ pretty(selected.payload) }}</pre></details></section></div></Teleport>
+      <Teleport to="body"><div v-if="selected" class="modal-backdrop" @click.self="selected = undefined"><section class="modal work-modal" role="dialog" aria-modal="true" aria-labelledby="work-title"><div class="modal-heading"><h2 id="work-title">作品详情</h2><button class="icon-button" aria-label="关闭作品详情" @click="selected = undefined"><Icon name="close" /></button></div><div v-for="file in selected.files" :key="file.id" class="work-file"><WorkbenchFile v-slot="{ url }" :path="`/files/${file.id}`" :kind="file.contentType.startsWith('image/') ? 'image' : 'video'">
+        <img v-if="file.contentType.startsWith('image/')" :src="url" :alt="file.name" />
+        <video v-else :src="url" controls preload="metadata"><track kind="captions" /></video>
+        <a :href="url" target="_blank" rel="noreferrer">打开文件 · {{ Math.ceil(file.bytes / 1024) }} KiB</a>
+      </WorkbenchFile></div><p class="text-content" v-if="!selected.files.length">{{ textOf(selected) }}</p><details><summary>记录详情</summary><pre>{{ pretty(selected.payload) }}</pre></details></section></div></Teleport>
     </template>
     <template v-else>
       <div class="page-heading"><div><h1>平台接入</h1><p>查看本平台与黑犀创作服务的连接配置。</p></div><button class="primary" :disabled="checking" @click="diagnose">{{ checking ? '正在检测…' : '检测接入' }}</button></div>
@@ -206,11 +224,11 @@ onBeforeUnmount(() => {
       <div class="integration-grid">
         <div class="surface">
           <h2>接入状态</h2>
-          <div class="setting-row"><span>接入环境</span><span>正式 SDK {{ onlineSdkVersion }}</span></div>
+          <div class="setting-row"><span>接入环境</span><span>{{ config.sdkMode === 'f065-local' ? '本地' : '正式' }} SDK {{ activeVersion }}</span></div>
           <div class="setting-row"><span>商户 AK / SK</span><span class="pill" :class="{ 'pill--green': config.apiReady }">{{ config.apiReady ? '已配置，待检测' : '待配置' }}</span></div>
           <div class="setting-row"><span>SDK 组件</span><span class="pill" :class="{ 'pill--green': sdkLoaded }">{{ sdkLoaded ? '本页已加载' : 'CDN 地址已配置，待浏览器加载' }}</span></div>
           <p class="hint">AK / SK 在本项目 .env.local 中填写，保存后由用户重启本项目。回调验签配置仅由服务端获取。</p>
-          <p class="hint">固定加载正式 {{ onlineSdkVersion }} 产物。嵌入页面由平台授权响应确定；同版本重新发布后请刷新页面。</p>
+          <p class="hint">当前宿主使用 {{ activeVersion }} 产物。嵌入页面由平台授权响应确定；同版本重新发布后请刷新页面。</p>
           <p v-for="issue in config.configurationIssues" :key="issue" class="hint">{{ issue }}</p>
           <button :disabled="sdkLoading || !config.sdkReady" @click="checkSdkFile">{{ sdkLoading ? '正在加载组件…' : '检测 SDK 文件加载' }}</button>
           <p v-if="sdkLoadError" class="error" role="alert">{{ sdkLoadError }}</p>
@@ -227,7 +245,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="surface integration-help"><h2>连接前检查</h2><ol>
         <li>当前环境的商户已启用，所属站点有效，并获得对应创作功能授权。</li>
-        <li>SDK 需在黑犀平台保存实际 HTTPS 宿主页 origin 和回调配置；纯 API 0.4.0 回调可选。回调域名不等于宿主页入口。</li>
+        <li>SDK 需在黑犀平台保存实际 HTTPS 宿主页 origin 和回调配置；纯 API 可选配回调。回调域名不等于宿主页入口。</li>
         <li>通过上方 HTTPS 宿主页打开 SDK；页面代理与回调使用不同域名，本机继续使用 HTTP 回源。</li>
         <li>检测不会发起生成或充值；真实线上生成会消耗商户余额，由用户明确执行。</li>
       </ol><div class="actions"><label>文档版本 <select v-model="documentVersion"><option v-for="version in documentationVersions" :key="version" :value="version">{{ version }}</option></select></label><a class="button" :href="docs.sdkDocsUrl" target="_blank" rel="noreferrer">SDK 文档</a><a class="button" :href="docs.apiDocsUrl" target="_blank" rel="noreferrer">API 文档</a><a :href="docs.sdkMarkdownUrl" target="_blank" rel="noreferrer">SDK Markdown</a><a :href="docs.apiMarkdownUrl" target="_blank" rel="noreferrer">API Markdown</a><a :href="docs.openApiUrl" target="_blank" rel="noreferrer">OpenAPI JSON</a></div></div>

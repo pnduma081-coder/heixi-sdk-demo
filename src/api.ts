@@ -1,3 +1,31 @@
+export type SdkWorkbench = { merchant: string; backend: string; token: string };
+export let sdkWorkbench: SdkWorkbench | undefined;
+export function setSdkWorkbench(value: SdkWorkbench | undefined) {
+  sdkWorkbench = value;
+}
+function workbenchFetch(path: string, init: RequestInit) {
+  const headers = new Headers(init.headers);
+  if (sdkWorkbench)
+    headers.set("Authorization", `Bearer ${sdkWorkbench.token}`);
+  return fetch((sdkWorkbench?.backend ?? "") + path, {
+    ...init,
+    headers,
+    credentials: sdkWorkbench ? "omit" : "same-origin",
+    redirect: "error",
+  });
+}
+export async function fetchWorkbenchFile(path: string, signal: AbortSignal) {
+  if (
+    !/^\/files\/[a-f0-9]{64}$/.test(path) &&
+    !/^\/api\/commerce\/media\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(
+      path,
+    )
+  )
+    throw new Error("文件路径无效");
+  const response = await workbenchFetch(path, { signal });
+  if (!response.ok) throw new Error(`文件读取失败（HTTP ${response.status}）`);
+  return response;
+}
 export async function api<T>(
   path: string,
   options: {
@@ -10,10 +38,11 @@ export async function api<T>(
   const headers: Record<string, string> = {};
   if (options.userId) headers["X-Demo-User"] = options.userId;
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
-  const response = await fetch(path, {
+  if (!path.startsWith("/api/") || path.includes("\\"))
+    throw new Error("商户接口路径无效");
+  const response = await workbenchFetch(path, {
     method: options.body !== undefined || options.form ? "POST" : "GET",
     headers,
-    credentials: "same-origin",
     body:
       options.form ||
       (options.body === undefined ? undefined : JSON.stringify(options.body)),
