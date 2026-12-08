@@ -493,3 +493,87 @@ test("foreign events or malformed pagination cannot advance the API cursor", asy
     store.close();
   }
 });
+
+for (const workflowType of ["MODEL_SELLING", "PRODUCT_REPLACEMENT"] as const) {
+  test(`0.4 ${workflowType} 保持旧视频直调、素材角色与原单结果，不替换为 PRODUCT_REPLACE`, async () => {
+    const store = new Store(":memory:");
+    const seen: string[] = [];
+    const submissionNo = `GSlegacy${workflowType.replaceAll("_", "")}`;
+    const body = {
+      clientRequestId: randomUUID(),
+      workflowType,
+      prompt: "保持自然动作和原片节奏",
+      modelId: `pm_${"a".repeat(24)}`,
+      parameterSchemaVersion: "wan3-full-reference-v1",
+      platform: "TAOBAO",
+      contentLanguage: "NONE",
+      language: "zh-CN",
+      ratio: "9:16",
+      resolution: "720p",
+      duration: "5",
+      materials: [
+        {
+          role: "REFERENCE_VIDEO",
+          assetId: randomUUID(),
+          url: "https://assets.example.test/reference.mp4",
+        },
+        {
+          role: workflowType === "MODEL_SELLING" ? "MODEL" : "PRODUCT_1",
+          assetId: randomUUID(),
+          url: "https://assets.example.test/product.png",
+        },
+      ],
+    };
+    const api = new MerchantClient(
+      "https://fixture.invalid",
+      sk,
+      async (input, init) => {
+        const url = new URL(String(input)),
+          headers = new Headers(init?.headers);
+        assert.equal(headers.get("X-Merchant-Version"), "0.4.0");
+        assert.equal(headers.get("X-Merchant-AK"), auth.accessKey);
+        assert.equal(headers.get("Authorization"), `Bearer ${sk}`);
+        seen.push(`${init?.method} ${url.pathname}`);
+        if (init?.method === "POST") {
+          assert.equal(url.pathname, "/api/v1/open/video-workflows");
+          assert.deepEqual(JSON.parse(String(init.body)), {
+            ...body,
+            externalUserId: "demo-user-a",
+          });
+          return Response.json({
+            code: 0,
+            data: { submissionNo, status: "ACCEPTED" },
+          });
+        }
+        assert.equal(url.searchParams.get("externalUserId"), "demo-user-a");
+        assert.equal(url.pathname, `/api/v1/open/generations/${submissionNo}`);
+        return Response.json({
+          code: 0,
+          data: {
+            submissionNo,
+            status: "SUCCEEDED",
+            terminal: true,
+            credits: { charged: 120, refunded: 0, net: 120 },
+            assets: [{ url: "https://assets.example.test/final.mp4" }],
+          },
+        });
+      },
+      auth,
+    );
+    try {
+      const ops = new Operations(api, store),
+        user = store.user("demo-a");
+      const first = await ops.call(user, "video", body);
+      assert.deepEqual(await ops.call(user, "video", body), first);
+      const result = await ops.call(user, "generation", { submissionNo });
+      assert.equal((result as { status: string }).status, "SUCCEEDED");
+      assert.deepEqual(seen, [
+        "POST /api/v1/open/video-workflows",
+        `GET /api/v1/open/generations/${submissionNo}`,
+      ]);
+      assert.equal(store.user("demo-a").credits, 0);
+    } finally {
+      store.close();
+    }
+  });
+}

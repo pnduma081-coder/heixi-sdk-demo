@@ -42,18 +42,28 @@ export type Media = {
 };
 export type Reference = Media & {
   seconds: number;
+  ratio?: string;
   sample?: Mode;
   poster?: string;
 };
-const sourceRatios = [16 / 9, 9 / 16, 1, 4 / 3, 3 / 4];
+const sourceRatios = [
+  { value: 16 / 9, label: "16:9" },
+  { value: 9 / 16, label: "9:16" },
+  { value: 1, label: "1:1" },
+  { value: 4 / 3, label: "4:3" },
+  { value: 3 / 4, label: "3:4" },
+];
 export const sourceVideoHint =
-  "4–60 秒 MP4，最大 50 MB，至少 16 fps；支持 16:9、9:16、1:1、4:3、3:4。";
+  "4–60 秒 MP4/MOV，最大 50 MB，至少 16 fps；支持 16:9、9:16、1:1、4:3、3:4。";
 export function release(item: Media | null) {
   if (item?.url.startsWith("blob:")) URL.revokeObjectURL(item.url);
 }
 export async function selectedVideo(file: File): Promise<Reference> {
-  if (file.type !== "video/mp4" || file.size > 50 * 1024 * 1024)
-    throw new Error("请选择不超过 50 MB 的 MP4 参考视频。");
+  if (
+    !["video/mp4", "video/quicktime"].includes(file.type) ||
+    file.size > 50_000_000
+  )
+    throw new Error("请选择不超过 50 MB 的 MP4/MOV 参考视频。");
   const url = URL.createObjectURL(file);
   const video = document.createElement("video");
   try {
@@ -68,7 +78,7 @@ export async function selectedVideo(file: File): Promise<Reference> {
       };
       video.onerror = () => {
         clearTimeout(timer);
-        reject(new Error("无法读取参考视频，请选择可播放的 MP4。"));
+        reject(new Error("无法读取参考视频，请选择可播放的 MP4/MOV。"));
       };
       video.preload = "metadata";
       video.src = url;
@@ -81,11 +91,23 @@ export async function selectedVideo(file: File): Promise<Reference> {
       throw new Error(
         `参考视频为 ${width}×${height}，短边须至少 300 像素，长边最多 4096 像素。`,
       );
-    if (!sourceRatios.some((ratio) => Math.abs(width / height - ratio) < 0.025))
+    if (
+      !sourceRatios.some(
+        (ratio) => Math.abs(width / height - ratio.value) < 0.025,
+      )
+    )
       throw new Error(
         `参考视频为 ${width}×${height}，请选择 16:9、9:16、1:1、4:3 或 3:4 的原片。`,
       );
-    return { url, name: file.name, file, seconds };
+    return {
+      url,
+      name: file.name,
+      file,
+      seconds,
+      ratio: sourceRatios.find(
+        (ratio) => Math.abs(width / height - ratio.value) < 0.025,
+      )?.label,
+    };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;

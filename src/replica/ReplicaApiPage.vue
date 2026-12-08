@@ -10,7 +10,9 @@ import {
   ReplicaPollingPaused,
 } from "../commerce-workflow.ts";
 import ReplicaChoices from "./ReplicaChoices.vue";
+import ReplicaScriptEditor from "./ReplicaScriptEditor.vue";
 import ReplicaSlots from "./ReplicaSlots.vue";
+import ReplicaSpeechTools from "./ReplicaSpeechTools.vue";
 import {
   audioNoticeText,
   deliveredUrl,
@@ -20,7 +22,6 @@ import {
   type Mode,
   modeKeys,
   modes,
-  nameOfRecord,
   type Reference,
   type ReplicaModeOption,
   release,
@@ -33,6 +34,15 @@ import {
   statusText,
   uploadFile,
 } from "./replica-media.ts";
+import { replicaRecords } from "./replica-records.ts";
+import {
+  parseReplicaDraft,
+  type ReplicaDraft,
+  type ReplicaScript,
+  replicaDraftReference,
+  replicaPriceItems,
+} from "./replica-script.ts";
+import { useReplicaDraft } from "./use-replica-draft.ts";
 import videoIcon from "./video.svg";
 import "./replica.css";
 
@@ -51,6 +61,11 @@ const flow = createCommerceWorkflow(
 const mode = ref<Mode>("SIMILAR");
 const activeCase = computed(() => modes[mode.value]);
 const catalogue = ref<ReplicaModeOption[]>([]);
+const voiceCatalogue = ref<JsonObject[]>([]);
+const voiceId = ref("");
+const selectedVoice = computed(() =>
+  voiceCatalogue.value.find((item) => item.id === voiceId.value),
+);
 const catalogueLoading = ref(false);
 const catalogueError = ref("");
 const selectedMode = computed(() =>
@@ -58,6 +73,14 @@ const selectedMode = computed(() =>
 );
 const quality = ref("");
 const ratio = ref("9:16");
+const subtitlePosition = ref("");
+const subtitlePositions = [
+  { value: "", label: "自动" },
+  { value: "BOTTOM", label: "底部" },
+  { value: "LOWER_THIRD", label: "偏下" },
+  { value: "CENTER", label: "居中" },
+  { value: "TOP", label: "顶部" },
+];
 const qualityOptions = computed(() =>
   Array.from(
     selectedMode.value?.resolutionRates ?? [],
@@ -81,7 +104,12 @@ async function loadCatalogue() {
   catalogueLoading.value = true;
   catalogueError.value = "";
   try {
-    catalogue.value = replicaModeOptions(await flow.read("options"));
+    const [options, voices] = await Promise.all([
+      flow.read("options"),
+      flow.read<unknown>("voices"),
+    ]);
+    catalogue.value = replicaModeOptions(options);
+    voiceCatalogue.value = Array.isArray(voices) ? voices.map(asObject) : [];
     if (!selectedMode.value && catalogue.value.length)
       mode.value = catalogue.value[0].mode;
   } catch (cause) {
@@ -105,18 +133,22 @@ const voice = ref("随机"),
 watch(
   [replaceSpeech, clean],
   () => {
-    if (!replaceSpeech.value || clean.value !== "是") captions.value = "否";
+    if (
+      mode.value === "EXACT" &&
+      (!replaceSpeech.value || clean.value !== "是")
+    )
+      captions.value = "否";
   },
   { flush: "sync" },
 );
 const scriptLength = computed(() => [...script.value.trim()].length);
 const scriptTooLong = computed(
-  () => replaceSpeech.value && scriptLength.value > 500,
+  () =>
+    mode.value === "EXACT" && replaceSpeech.value && scriptLength.value > 500,
 );
 const choices = (values: string[]) =>
   values.map((value) => ({ value, label: value }));
 const yesNo = choices(["是", "否"]),
-  voices = choices(["男声", "女声", "随机"]),
   ratios = choices(["9:16", "3:4", "1:1", "16:9"]);
 const dragging = ref(false),
   mediaLoading = ref(0);
@@ -128,9 +160,17 @@ const current = ref<CommerceQuote>(),
   currentName = ref(""),
   quotedReplaceSpeech = ref(false);
 const audioSummary = computed(() =>
-  (current.value ? quotedReplaceSpeech.value : replaceSpeech.value)
-    ? "替换口播"
-    : "保留原声",
+  mode.value === "SIMILAR" && current.value?.path !== "quote"
+    ? "按剧本生成声画"
+    : (current.value ? quotedReplaceSpeech.value : replaceSpeech.value)
+      ? "替换口播"
+      : "保留原声",
+);
+const quoteLabel = computed(() =>
+  current.value?.path === "scripts/quote" ? "剧本解析" : "成片",
+);
+const priceItems = computed(() =>
+  replicaPriceItems(current.value?.pricingBreakdown),
 );
 const submitted = ref(false),
   busy = ref(false);
@@ -144,7 +184,33 @@ function showProgress(row: JsonObject) {
   notice.value = statusText(row);
   lastCheckedAt.value = new Date();
 }
-const locked = computed(() => busy.value || submitted.value);
+const {
+  draft,
+  renderPending,
+  draftDirty,
+  installDraft,
+  editDraft,
+  saveScript,
+  quoteReviewedVideo,
+  copyDraft,
+  clearDraft,
+} = useReplicaDraft({
+  flow,
+  current,
+  busy,
+  error,
+  notice,
+  openQuote: () => openDialog("quote"),
+  refresh: () => emit("refresh"),
+  clearResult: () => {
+    resultUrl.value = "";
+  },
+});
+const speechBusy = ref(false);
+const scriptValidationError = ref("");
+const locked = computed(
+  () => busy.value || submitted.value || speechBusy.value,
+);
 let requestId: string = crypto.randomUUID();
 function resetRun() {
   monitor.value?.abort();
@@ -152,6 +218,8 @@ function resetRun() {
   pollingPaused.value = false;
   lastCheckedAt.value = undefined;
   current.value = undefined;
+  clearDraft();
+  scriptValidationError.value = "";
   currentName.value = "";
   submitted.value = false;
   resultUrl.value = "";
@@ -167,9 +235,11 @@ watch(
     quality,
     ratio,
     voice,
+    voiceId,
     replaceSpeech,
     clean,
     captions,
+    subtitlePosition,
     script,
     product,
     () => reference.value?.url,
@@ -188,8 +258,13 @@ const missing = computed(() => [
   ...(!reference.value ? ["参考视频"] : []),
   ...(!product.value.trim() ? ["商品名称"] : []),
   ...(!slots.value.slice(0, 4).some(Boolean) ? ["商品图"] : []),
+  ...(mode.value === "EXACT" && replaceSpeech.value && !selectedVoice.value
+    ? ["配音音色"]
+    : []),
 ]);
 const estimate = computed(() => {
+  if (mode.value === "SIMILAR")
+    return "解析阶段不扣费；确认制作时按平台冻结报价统一扣费。";
   const rate = selectedMode.value?.resolutionRates.get(`${quality.value}p`);
   if (typeof rate !== "number")
     return selectedMode.value ? "以平台报价为准" : "";
@@ -207,7 +282,9 @@ const info = computed(() => {
   if (!qualityOptions.value.length) return "该商户暂无可用复刻规格。";
   return missing.value.length
     ? `还需添加${missing.value.join("、")}`
-    : "素材已齐，可获取整片报价。";
+    : mode.value === "SIMILAR"
+      ? "素材已齐，可先解析剧本。"
+      : "素材已齐，可获取整片报价。";
 });
 async function chooseVideo(file?: File) {
   if (!file || locked.value) return;
@@ -304,6 +381,7 @@ function useExample(key: Mode) {
     seconds: 6,
     sample: key,
     poster: sampleUrl(key, "before.jpg"),
+    ratio: "9:16",
   };
   slots.value[0] = {
     name: `${item.sample}-after.jpg`,
@@ -377,36 +455,46 @@ async function getQuote() {
         imageAssetId,
       });
     }
-    notice.value = "正在获取平台整片报价…";
+    notice.value =
+      mode.value === "SIMILAR"
+        ? "正在获取剧本解析报价…"
+        : "正在获取平台整片报价…";
     const quote = await flow.quote(
-      "quote",
+      mode.value === "SIMILAR" ? "scripts/quote" : "quote",
       {
         mode: mode.value,
         recipe: option.recipe,
         resolution: `${quality.value}p`,
         sourceAssetId,
         replacements,
-        requirements: product.value.trim(),
-        audio: replaceSpeech.value
-          ? {
-              replaceSpeech: true,
-              voiceGender:
-                voice.value === "男声"
-                  ? "MALE"
-                  : voice.value === "女声"
-                    ? "FEMALE"
-                    : "RANDOM",
-              ...(script.value.trim() && { script: script.value.trim() }),
-            }
-          : { replaceSpeech: false },
+        ...(mode.value === "EXACT" && {
+          requirements: "",
+          audio: replaceSpeech.value
+            ? {
+                replaceSpeech: true,
+                voiceId: voiceId.value,
+                voiceGender: selectedVoice.value?.gender,
+                ...(script.value.trim() && { script: script.value.trim() }),
+              }
+            : { replaceSpeech: false },
+        }),
         subtitles: {
-          removeOriginal: clean.value === "是",
+          removeOriginal: mode.value === "SIMILAR" || clean.value === "是",
+          ...(mode.value === "EXACT" &&
+          replaceSpeech.value &&
+          clean.value === "是" &&
+          captions.value === "是" &&
+          subtitlePosition.value
+            ? { position: subtitlePosition.value }
+            : {}),
           generateNew:
-            replaceSpeech.value &&
-            clean.value === "是" &&
-            captions.value === "是",
+            mode.value === "SIMILAR"
+              ? captions.value === "是"
+              : replaceSpeech.value &&
+                clean.value === "是" &&
+                captions.value === "是",
         },
-        aspectRatio: ratio.value,
+        ...(mode.value === "SIMILAR" ? { aspectRatio: ratio.value } : {}),
       },
       requestId,
     );
@@ -434,6 +522,12 @@ async function follow(quote: CommerceQuote) {
   try {
     const finished = await flow.follow(quote, showProgress, controller.signal);
     if (controller.signal.aborted || lifetime.signal.aborted) return;
+    if (quote.path === "scripts/quote") {
+      installDraft(await flow.read("drafts/{id}", { id: quote.id }), quote.id);
+      notice.value = "剧本已就绪。可免费编辑保存，再核对制作报价。";
+      emit("refresh");
+      return;
+    }
     const url = deliveredUrl(finished);
     if (!url) throw new Error("平台尚未提供可用的成片地址。");
     resultAudioNotice.value =
@@ -465,14 +559,24 @@ function resumePolling() {
 }
 async function confirm() {
   const q = current.value;
-  if (!q || busy.value || submitted.value) return;
+  if (
+    !q ||
+    busy.value ||
+    (submitted.value && q.path !== "drafts/{id}/videos/quote")
+  )
+    return;
   closeDialog();
   busy.value = true;
   submitted.value = true;
   error.value = "";
   notice.value = "正在确认原单…";
+  if (q.path === "drafts/{id}/videos/quote") renderPending.value = true;
   try {
     const record = await flow.confirm(q);
+    if (q.path === "drafts/{id}/videos/quote" && draft.value) {
+      draft.value.status = "SUBMITTED";
+      draft.value.submittedOperationId = q.id;
+    }
     showProgress(record);
     emit("refresh");
     void follow(q);
@@ -486,15 +590,40 @@ async function confirm() {
   }
 }
 
+async function openDraft(id: string, source = "", name = "复刻作品") {
+  if (busy.value) return;
+  busy.value = true;
+  error.value = "";
+  closeDialog();
+  try {
+    const result = await flow.read("drafts/{id}", { id });
+    resetRun();
+    mode.value = "SIMILAR";
+    installDraft(result, id);
+    recordedSource.value = source;
+    currentName.value = name;
+    submitted.value = true;
+    notice.value =
+      draft.value?.status === "SUBMITTED"
+        ? "此稿已确认，可免费复制后编辑；制作另取报价。"
+        : "已恢复原稿，可继续编辑并确认制作。";
+  } catch (cause) {
+    error.value = message(cause);
+  } finally {
+    busy.value = false;
+  }
+}
 const localRecords = computed(() =>
-  props.requests.filter(
-    (rec) => rec.operation === "viral-replication:POST:quote",
+  props.requests.filter((rec) =>
+    [
+      "viral-replication:POST:quote",
+      "viral-replication:POST:scripts/quote",
+      "viral-replication:POST:drafts/{id}/videos/quote",
+    ].includes(rec.operation),
   ),
 );
-const history = ref<JsonObject[]>([]),
-  finished = ref<JsonObject[]>([]);
+const history = ref<JsonObject[]>([]);
 const historyCursor = ref(""),
-  finishedCursor = ref(""),
   historyLoading = ref(false),
   historyError = ref("");
 async function loadHistory(next = false) {
@@ -503,8 +632,7 @@ async function loadHistory(next = false) {
   historyError.value = "";
   try {
     for (const [path, list, cursor] of [
-      ["history", history, historyCursor],
-      ["finished", finished, finishedCursor],
+      ["creations", history, historyCursor],
     ] as const) {
       if (next && !cursor.value) continue;
       const page = await flow.read(path, next ? { cursor: cursor.value } : {});
@@ -522,61 +650,9 @@ function openHistory() {
   openDialog("history");
   void loadHistory();
 }
-const records = computed(() => {
-  const items = new Map<
-    string,
-    {
-      id: string;
-      name: string;
-      state: string;
-      url: string;
-      audioNotice: string;
-      source: string;
-      local?: RequestRecord;
-      date: string;
-      settings: string;
-    }
-  >();
-  function add(row: JsonObject, rec?: RequestRecord) {
-    const id = String(row.operationId ?? row.id ?? rec?.id ?? "");
-    if (!id) return;
-    const prev = items.get(id);
-    const input = asObject(row.input ?? rec?.body);
-    const delivery = asObject(input.delivery ?? input);
-    const audio = asObject(delivery.audio);
-    const hasInputs = Object.keys(input).length > 0;
-    const settings = [
-      input.resolution,
-      delivery.aspectRatio,
-      hasInputs
-        ? audio.replaceSpeech === false
-          ? "保留原声"
-          : "替换口播"
-        : "",
-      audio.replaceSpeech === false ? "" : audio.script,
-    ]
-      .filter((v) => typeof v === "string" && v)
-      .join(" · ");
-    const timestamp = String(
-      row.submittedAt ?? row.createdAt ?? rec?.createdAt ?? "",
-    );
-    items.set(id, {
-      id,
-      name: nameOfRecord({ ...row, body: rec?.body }, prev?.name || "复刻作品"),
-      state: statusText(row),
-      url: deliveredUrl(row),
-      audioNotice: audioNoticeText(row),
-      source: mediaUrl(asObject(row.source).url) || prev?.source || "",
-      local: rec ?? prev?.local,
-      date: timestamp || prev?.date || "",
-      settings: settings || prev?.settings || "",
-    });
-  }
-  for (const rec of localRecords.value) add(asObject(rec.response), rec);
-  for (const row of history.value) add(row);
-  for (const row of finished.value) add(row);
-  return [...items.values()].sort((a, b) => b.date.localeCompare(a.date));
-});
+const records = computed(() =>
+  replicaRecords(localRecords.value, history.value),
+);
 async function restore(rec: RequestRecord) {
   if (busy.value) return;
   busy.value = true;
@@ -586,11 +662,20 @@ async function restore(rec: RequestRecord) {
     // 丢失报价回执时仅重试原编号、原参数的报价。批准仍需新的显式确认。
     let original = rec;
     if (!original.response) {
-      const receipt = await flow.quote("quote", rec.body, rec.id);
+      const receipt = await flow.quote(
+        rec.operation.slice("viral-replication:POST:".length),
+        rec.body,
+        rec.id,
+      );
       original = { ...rec, response: receipt };
       emit("refresh");
     }
     const recovered = await flow.recover(original);
+    const restoredDraft =
+      rec.operation === "viral-replication:POST:drafts/{id}/videos/quote" &&
+      typeof rec.body.id === "string"
+        ? await flow.read("drafts/{id}", { id: rec.body.id })
+        : undefined;
     resetRun();
     // 旧报价省略 replaceSpeech 意味着替换口播。此处仅回显，恢复始终沿用原冻结请求。
     if (rec.body.mode === "EXACT" || rec.body.mode === "SIMILAR")
@@ -604,7 +689,11 @@ async function restore(rec: RequestRecord) {
       ratio.value = String(rec.body.aspectRatio);
     const originalAudio = asObject(rec.body.audio);
     const originalSubtitles = asObject(rec.body.subtitles);
-    replaceSpeech.value = originalAudio.replaceSpeech !== false;
+    replaceSpeech.value =
+      rec.operation === "viral-replication:POST:quote" &&
+      originalAudio.replaceSpeech !== false;
+    voiceId.value =
+      typeof originalAudio.voiceId === "string" ? originalAudio.voiceId : "";
     voice.value =
       originalAudio.voiceGender === "MALE"
         ? "男声"
@@ -615,12 +704,37 @@ async function restore(rec: RequestRecord) {
       typeof originalAudio.script === "string" ? originalAudio.script : "";
     clean.value = originalSubtitles.removeOriginal === false ? "否" : "是";
     captions.value =
-      replaceSpeech.value &&
+      (rec.operation === "viral-replication:POST:scripts/quote" ||
+        replaceSpeech.value) &&
       clean.value === "是" &&
       originalSubtitles.generateNew === true
         ? "是"
         : "否";
+    subtitlePosition.value = subtitlePositions.some(
+      (item) => item.value === originalSubtitles.position,
+    )
+      ? String(originalSubtitles.position)
+      : "";
+    if (
+      rec.operation === "viral-replication:POST:quote" &&
+      recovered.current.charged === true &&
+      originalSubtitles.generateNew === true
+    ) {
+      const inputs = await flow.read("{id}/inputs", { id: recovered.quote.id });
+      const delivery = asObject(inputs.delivery),
+        subtitles = asObject(delivery.subtitles);
+      const position = subtitles.position ?? inputs.detectedSubtitlePosition;
+      if (
+        !subtitlePosition.value &&
+        subtitlePositions.some((item) => item.value === position)
+      )
+        subtitlePosition.value = String(position);
+    }
     quotedReplaceSpeech.value = originalAudio.replaceSpeech !== false;
+    if (restoredDraft) {
+      mode.value = "SIMILAR";
+      installDraft(restoredDraft, String(rec.body.id));
+    }
     requestId = recovered.quote.clientRequestId;
     current.value = recovered.quote;
     currentName.value = String(rec.body.requirements || "复刻作品");
@@ -702,7 +816,11 @@ const afterUrl = computed(
     (sampleView.value ? sampleUrl(mode.value, "result.mp4") : ""),
 );
 const outputRatio = computed(() => {
-  const [w, h] = ratio.value.split(":").map(Number);
+  const [w, h] = (
+    mode.value === "EXACT" ? reference.value?.ratio || "9:16" : ratio.value
+  )
+    .split(":")
+    .map(Number);
   return w / h;
 });
 </script>
@@ -716,7 +834,7 @@ const outputRatio = computed(() => {
           <strong>{{ modes[option.mode].title }}</strong><small>{{ modes[option.mode].description }}</small>
         </button>
       </section>
-      <form id="rpForm" class="rp-card" @submit.prevent="getQuote">
+      <form v-if="!draft" id="rpForm" class="rp-card" @submit.prevent="getQuote">
         <header>
           <div class="rp-sections" aria-label="创作面板"><button type="button" data-pane="Materials" aria-controls="rpMaterials" :aria-pressed="pane==='materials'" @click="pane='materials'">{{ pane==='settings'?'← 返回准备素材':'准备素材' }}</button><button type="button" data-pane="Settings" aria-controls="rpSettings" :aria-pressed="pane==='settings'" @click="pane='settings'">高级设置</button></div>
           <button v-if="pane==='materials'" id="rpExample" class="rp-text" type="button" :disabled="locked || !selectedMode" @click="useExample(mode)">使用示例素材</button>
@@ -725,7 +843,7 @@ const outputRatio = computed(() => {
           <label class="rp-label" for="rpFile">参考视频 <i>必填</i></label>
           <label id="rpDrop" class="rp-drop" :class="{drag:dragging}" @dragover.prevent="dragging=!locked" @dragleave="dragging=false" @drop.prevent="drop">
             <img :src="videoIcon" alt=""><span><b id="rpFileLabel">{{ reference?.name || '选择或拖入参考视频' }}</b><small id="rpFileHint">{{ reference ? Math.ceil(reference.seconds)+' 秒 · 点击更换视频' : sourceVideoHint }}</small></span>
-            <input id="rpFile" type="file" accept="video/mp4" :disabled="locked" @change="videoInput">
+            <input id="rpFile" type="file" accept="video/mp4,video/quicktime,.mp4,.mov" :disabled="locked" @change="videoInput">
           </label>
           <label class="rp-label" for="rpName">商品名称 <i>必填</i></label><input id="rpName" v-model="product" type="text" maxlength="50" placeholder="例如：燕麦色日常针织衫" autocomplete="off">
           <div class="rp-label">商品主图 <i>主图和细节图共 1–4 张</i></div><ReplicaSlots id="rpMain" :slots="slots" :indices="[0,1]" @choose="chooseSlot" @remove="removeSlot" />
@@ -733,28 +851,32 @@ const outputRatio = computed(() => {
           <details><summary>补充商品图片 <small>细节图、模特图 · 选填</small></summary><ReplicaSlots id="rpExtras" :slots="slots" :indices="[2,3,4]" @choose="chooseSlot" @remove="removeSlot" /></details>
         </div>
         <div v-show="pane==='settings'" id="rpSettings" class="rp-fields" :inert="locked">
-          <section class="rp-settings-group"><h3>声音与字幕</h3>
+          <section v-if="mode==='EXACT'" class="rp-settings-group"><h3>声音与字幕</h3>
             <label class="rp-speech-switch"><input id="rpReplaceSpeech" v-model="replaceSpeech" type="checkbox" aria-describedby="rpSpeechHint">替换口播</label>
             <small id="rpSpeechHint">多人对话、轮流说话或重叠人声，建议关闭口播替换，避免声音与人物错位。</small>
             <small v-if="!replaceSpeech" class="rp-sound-detail">保留原片的对白、音乐和环境音。原片没有音轨时，成片保持静音。</small>
-            <ReplicaChoices v-if="replaceSpeech" v-model="voice" label="配音声音" name="voice" :options="voices" />
+            <label v-if="replaceSpeech" class="rp-label" for="rpVoice">配音音色</label><select v-if="replaceSpeech" id="rpVoice" v-model="voiceId"><option value="" disabled>请选择音色</option><option v-for="item in voiceCatalogue" :key="String(item.id)" :value="String(item.id)">{{ item.name }} · {{ item.description }}</option></select><audio v-if="replaceSpeech && mediaUrl(selectedVoice?.sampleUrl)" :key="voiceId" :src="mediaUrl(selectedVoice?.sampleUrl)" controls preload="none" aria-label="音色试听" />
             <ReplicaChoices v-model="clean" label="消除原字幕" name="clean" :options="yesNo" />
             <div v-if="replaceSpeech" class="rp-script-label"><label for="rpScript">口播文案</label><small>{{ scriptLength }}/500</small></div>
             <textarea v-if="replaceSpeech" id="rpScript" v-model="script" :aria-invalid="scriptTooLong" aria-describedby="rpScriptTip" placeholder="输入或粘贴口播文案，字数尽量接近原片。"></textarea>
             <small v-if="replaceSpeech" id="rpScriptTip">示例自带文案，上传自己的视频时可手动填写。</small>
+            <ReplicaSpeechTools v-if="replaceSpeech" :flow="flow" :source="reference" :product="product" :script="script" :image="slots[0]" :disabled="busy||submitted" :requests="requests" :upload="asset" @apply="script=$event" @busy="speechBusy=$event" @refresh="emit('refresh')" />
             <ReplicaChoices v-if="replaceSpeech && clean==='是'" v-model="captions" label="生成新口播字幕" name="captions" :options="yesNo" />
+            <ReplicaChoices v-if="replaceSpeech && clean==='是' && captions==='是'" v-model="subtitlePosition" label="字幕位置" name="subtitlePosition" :options="subtitlePositions" />
           </section>
+          <p v-if="mode==='SIMILAR'" class="rp-sound-detail">爆款复刻根据剧本生成声画。解析完成后编辑各镜头的画面、动作、对白和声音风格。</p>
+          <ReplicaChoices v-if="mode==='SIMILAR'" v-model="captions" label="需要字幕" name="captions" :options="yesNo" />
           <section class="rp-settings-group"><h3>画面输出</h3>
             <ReplicaChoices v-model="quality" label="清晰度" name="quality" :options="qualityOptions" />
-            <ReplicaChoices v-model="ratio" label="视频比例" name="ratio" :options="ratios" />
+            <ReplicaChoices v-if="mode==='SIMILAR'" v-model="ratio" label="视频比例" name="ratio" :options="ratios" /><p v-else class="rp-sound-detail">1:1 成片跟随原片比例{{ reference?.ratio ? '（'+reference.ratio+'）' : '' }}。</p>
           </section>
         </div>
         <footer class="rp-submit">
-          <div class="rp-output-summary"><strong>{{ quality ? quality+'P · ' : '' }}{{ ratio }} · {{ audioSummary }}</strong><button v-if="pane==='materials'" type="button" id="rpEditSettings" class="rp-text" @click="pane='settings'">进入高级设置</button></div>
+          <div class="rp-output-summary"><strong>{{ quality ? quality+'P · ' : '' }}{{ mode==='EXACT' ? reference?.ratio || '原片比例' : ratio }} · {{ audioSummary }}</strong><button v-if="pane==='materials'" type="button" id="rpEditSettings" class="rp-text" @click="pane='settings'">进入高级设置</button></div>
           <small v-if="estimate">{{ estimate }}</small>
-          <button v-if="!submitted" id="rpRun" type="submit" class="rp-primary" :disabled="busy || !ready || !!missing.length || scriptTooLong || !!mediaLoading || !qualityOptions.length">{{ busy ? '正在获取报价…' : current ? '查看整片报价' : '获取整片报价' }}</button>
+          <button v-if="!submitted" id="rpRun" type="submit" class="rp-primary" :disabled="busy || !ready || !!missing.length || scriptTooLong || !!mediaLoading || !qualityOptions.length">{{ busy ? '正在获取报价…' : mode==='SIMILAR' ? '获取剧本解析报价' : current ? '查看整片报价' : '获取整片报价' }}</button>
           <div v-else class="rp-actions"><button type="button" :disabled="busy" @click="newReplica">新建复刻</button><button type="button" @click="openHistory">查看原单</button></div>
-          <small id="rpStatus" role="status">{{ info }}<template v-if="lastCheckedAt"> · 上次查询 <time :datetime="lastCheckedAt.toISOString()">{{ lastCheckedAt.toLocaleString('zh-CN', {hour12:false}) }}</time></template></small>
+          <small :id="draft ? undefined : 'rpStatus'" role="status">{{ info }}<template v-if="lastCheckedAt"> · 上次查询 <time :datetime="lastCheckedAt.toISOString()">{{ lastCheckedAt.toLocaleString('zh-CN', {hour12:false}) }}</time></template></small>
           <div v-if="pollingPaused" class="rp-refresh-paused" role="status">
             <small>页面自动刷新已暂停，可继续查询这笔订单。</small>
             <button type="button" class="rp-text" @click="resumePolling">继续查询原单</button>
@@ -763,6 +885,11 @@ const outputRatio = computed(() => {
           <button v-if="ready && !qualityOptions.length" type="button" class="rp-text" :disabled="catalogueLoading" @click="loadCatalogue">重新读取可用规格</button>
         </footer>
       </form>
+      <section v-if="draft" class="rp-card rp-script-review" aria-label="爆款剧本确认">
+        <header><h2>确认剧本</h2><span>{{ draft.duration }} 秒 · 版本 {{ draft.version }}</span><button type="button" :disabled="busy" @click="newReplica">新建复刻</button></header>
+        <ReplicaScriptEditor :model-value="draft.script" :disabled="busy || renderPending || draft.status==='SUBMITTED'" :model-audio="draft.modelAudio" :scene-cuts="draft.sceneCuts" :replace-speech="draft.replaceSpeech" @update:model-value="editDraft" @validation-change="scriptValidationError=$event" />
+        <footer class="rp-submit"><small id="rpStatus" role="status">{{ notice }}</small><p v-if="error" class="rp-error" role="alert">{{ error }}</p><button v-if="pollingPaused" type="button" class="rp-text" @click="resumePolling">继续查询原单</button><div v-if="draft.status==='DRAFT'" class="rp-actions"><button type="button" :disabled="busy || renderPending || !draftDirty || !!scriptValidationError" @click="!scriptValidationError && saveScript()">保存剧本修改</button><button id="rpQuoteVideo" type="button" class="rp-primary" :disabled="busy || renderPending || !!scriptValidationError" @click="!scriptValidationError && quoteReviewedVideo()">确认剧本并获取制作报价</button></div><button v-else type="button" :disabled="busy" @click="copyDraft">免费复制剧本再编辑</button></footer>
+      </section>
       <section class="rp-card rp-preview">
         <header><h2 id="rpPreviewTitle">{{ sampleView ? '案例对比' : '作品预览' }}</h2><span>{{ sampleView ? '案例 · 9:16' : recordedSource!==null ? '原单成片' : [quality && quality+'P',ratio].filter(Boolean).join(' · ') }}</span></header>
         <div class="rp-stage">
@@ -773,18 +900,19 @@ const outputRatio = computed(() => {
       </section>
     </div>
     <dialog ref="modal" id="rpDialog" aria-labelledby="rpDialogTitle" @close="playing=''">
-      <header><h2 id="rpDialogTitle">{{ {guide:'第一次使用爆款复刻',cases:'案例库',history:'作品记录',quote:'确认整片报价',play:'播放成片'}[dialogKind] }}</h2><button id="rpClose" type="button" @click="closeDialog">关闭</button></header>
+      <header><h2 id="rpDialogTitle">{{ {guide:'第一次使用爆款复刻',cases:'案例库',history:'作品记录',quote:'确认'+quoteLabel+'报价',play:'播放成片'}[dialogKind] }}</h2><button id="rpClose" type="button" @click="closeDialog">关闭</button></header>
       <div id="rpDialogBody">
         <template v-if="dialogKind==='guide'">
-          <p>1. 选择复刻模式，添加参考 MP4、商品名称和主图，也可以试用案例。</p>
-          <p>2. 默认保留原声。需要新配音时，在「高级设置」开启「替换口播」，选择声音并按需填写文案。</p>
-          <p>3. 获取整片报价，核对售价后批准生成。可在作品记录中查询原单、对照播放和下载成片。</p>
+          <p>1. 选择复刻模式，添加参考 MP4/MOV、商品名称和主图，也可以试用案例。</p>
+          <p>2. 爆款复刻先解析剧本，免费编辑保存后再核对制作报价；画面、声音和对白按确认稿生成。</p>
+          <p>3. 1:1 复刻默认保留原声，可开启替换口播并选择具体音色。每笔报价都先核对售价，再批准生成；作品记录可恢复原单和剧本。</p>
         </template>
         <template v-else-if="dialogKind==='cases'">
           <div v-for="key in modeKeys" :key="key" class="rp-case"><img :src="sampleUrl(key,'before.jpg')" alt=""><div>{{ modes[key].caption }}<small>{{ modes[key].title }} · 6 秒</small></div><button type="button" :disabled="locked || !catalogue.some(o=>o.mode===key)" @click="useExample(key)">试用案例</button></div>
         </template>
         <template v-else-if="dialogKind==='quote' && current">
-          <p>{{ currentName }} · {{ audioSummary }}</p><p class="rp-price">本次整片报价 <strong>{{ current.credits }} 算力</strong></p><small class="rp-order">操作编号 {{ current.id }}</small>
+          <p>{{ currentName }} · {{ audioSummary }}</p><p class="rp-price">本次{{ quoteLabel }}报价 <strong>{{ current.credits }} 算力</strong></p><small class="rp-order">操作编号 {{ current.id }}</small>
+          <p v-for="item in priceItems" :key="item.label">{{ item.label }}：{{ item.credits }} 算力</p>
           <small>有效至 {{ new Date(String(current.expiresAt)).toLocaleString('zh-CN') }}</small>
           <div class="rp-actions"><button type="button" @click="closeDialog">取消</button><button type="button" class="rp-primary" :disabled="busy" @click="confirm">批准并确认生成</button></div>
         </template>
@@ -792,13 +920,14 @@ const outputRatio = computed(() => {
           <div class="rp-history-head"><small>{{ user.name }}</small><button type="button" :disabled="historyLoading || !ready" @click="loadHistory()">刷新记录</button></div>
           <p v-if="historyLoading" role="status">正在读取作品记录…</p><p v-if="historyError" role="alert" class="rp-error">{{ historyError }}</p>
           <p v-if="!historyLoading && !historyError && !records.length">还没有复刻记录。</p>
-          <div v-for="r in records" :key="r.id" class="rp-record"><div><strong>{{ r.name }}</strong><small>{{ r.state }}<template v-if="r.date"> · {{ new Date(r.date).toLocaleString('zh-CN') }}</template></small><small v-if="r.settings">{{ r.settings }}</small><small v-if="r.audioNotice" class="rp-audio-notice">{{ r.audioNotice }}</small><small class="rp-order">{{ r.id }}</small></div>
+          <div v-for="r in records" :key="r.key" :data-record-id="r.id" class="rp-record"><div><strong>{{ r.name }}</strong><small>{{ r.state }}<template v-if="r.date"> · {{ new Date(r.date).toLocaleString('zh-CN') }}</template></small><small v-if="r.settings">{{ r.settings }}</small><small v-if="r.audioNotice" class="rp-audio-notice">{{ r.audioNotice }}</small><small class="rp-order">{{ r.id }}</small><small v-if="r.operationId!==r.id" class="rp-order">原操作 {{ r.operationId }}</small></div>
+            <button v-if="r.draftId" type="button" :disabled="busy" @click="openDraft(r.draftId,r.source,r.name)">查看剧本</button>
             <button v-if="r.local" type="button" :disabled="busy" @click="restore(r.local)">{{ r.local.response ? '查询原单' : '重试原报价' }}</button>
             <button v-if="r.url" type="button" @click="play(r.url,r.audioNotice)">播放</button>
             <button v-if="r.url" type="button" :disabled="!!downloading" @click="download(r.url,r.name)">{{ downloading===r.url ? '下载中…' : '下载' }}</button>
           </div>
           <p v-if="downloadError" role="alert">{{ downloadError }} <a :href="fallbackUrl" target="_blank" rel="noreferrer">打开成片</a></p>
-          <button v-if="finishedCursor || historyCursor" type="button" :disabled="historyLoading" @click="loadHistory(true)">更多记录</button>
+          <button v-if="historyCursor" type="button" :disabled="historyLoading" @click="loadHistory(true)">更多记录</button>
         </template>
         <template v-else-if="dialogKind==='play' && playing"><video class="rp-player" :src="playing" controls playsinline></video><p v-if="playingAudioNotice" class="rp-audio-notice">{{ playingAudioNotice }}</p></template>
       </div>

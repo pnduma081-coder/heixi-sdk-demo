@@ -487,13 +487,14 @@ export function createHandler(
           !(file instanceof File) ||
           [...form.keys()].length !== 1 ||
           !(videoUpload
-            ? file.type === "video/mp4" && file.size <= 50 * 1024 * 1024
+            ? ["video/mp4", "video/quicktime"].includes(file.type) &&
+              file.size <= 50_000_000
             : file.type.startsWith("image/"))
         )
           throw new AppError(
             400,
             videoUpload
-              ? "请选择不超过 50 MB 的 MP4 参考视频"
+              ? "请选择不超过 50 MB 的 MP4/MOV 参考视频"
               : "请选择单个图片文件",
           );
         json(

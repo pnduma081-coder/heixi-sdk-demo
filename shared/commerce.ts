@@ -25,8 +25,10 @@ const replica = "viral-replication",
 const brief = {
   productName: "",
   sellingPoints: "",
-  audience: { ageGroup: "24-30" },
+  audience: { gender: "ANY", ageGroup: "24-30", tags: [] },
   storyStyle: "家庭温情",
+  visualStyle: "",
+  characterStyle: "",
   durationSeconds: 20,
 };
 function action(
@@ -61,7 +63,7 @@ function quote(
 // 只有这里列出的工具入口能由调试页面访问。批准及确认不作为可编辑的任意请求。
 export const commerceActions = [
   action(replica, "GET", "options", "查询可用模式与单价"),
-  quote(replica, "quote", "整片报价", {
+  quote(replica, "quote", "1:1 整片报价（兼容旧单）", {
     mode: "EXACT",
     recipe: "direct-edit",
     sourceAssetId: "",
@@ -73,12 +75,56 @@ export const commerceActions = [
         to: "目标商品",
       },
     ],
-    requirements: "保持镜头节奏",
+    requirements: "",
     resolution: "720p",
     audio: { replaceSpeech: false },
     subtitles: { removeOriginal: true, generateNew: false },
     aspectRatio: "9:16",
   }),
+  action(replica, "GET", "voices", "查询1:1配音音色"),
+  action(replica, "POST", "source-speech", "识别1:1原片口播", {
+    sourceAssetId: "",
+  }),
+  quote(replica, "script/quote", "1:1口播改写报价", {
+    productName: "",
+    source: "",
+  }),
+  action(replica, "GET", "script/{id}", "查询口播改写原单"),
+  action(replica, "GET", "{id}/inputs", "读取已受理原单素材与字幕位置"),
+  quote(replica, "scripts/quote", "爆款剧本报价", {
+    mode: "SIMILAR",
+    recipe: "first-frame",
+    sourceAssetId: "",
+    replacements: [
+      {
+        kind: "PRODUCT",
+        imageAssetId: "",
+        from: "原片中的商品",
+        to: "目标商品",
+      },
+    ],
+    resolution: "720p",
+    aspectRatio: "9:16",
+    subtitles: { removeOriginal: true, generateNew: false },
+  }),
+  action(replica, "GET", "drafts/{id}", "读取爆款剧本稿"),
+  action(replica, "PUT", "drafts/{id}", "保存爆款剧本", {
+    version: 1,
+    digest: "",
+    script: { narration: "", shots: [] },
+  }),
+  quote(replica, "drafts/{id}/videos/quote", "爆款成片报价", {
+    version: 1,
+    digest: "",
+  }),
+  action(replica, "POST", "drafts/{id}/copy", "免费复制已确认剧本", {
+    copyId: "",
+    version: 1,
+    digest: "",
+  }),
+  action(replica, "GET", "draft-copies", "查询剧本副本"),
+  action(replica, "GET", "creations", "查询创作记录"),
+  action(replica, "GET", "creations/{id}", "读取创作与当前剧本"),
   action(replica, "GET", "{id}/generation", "查询原单制作详情"),
   action(replica, "GET", "operations/{id}", "查询原单"),
   action(replica, "GET", "{id}/exports", "查询原单导出"),
@@ -90,7 +136,16 @@ export const commerceActions = [
   action(drama, "GET", "video/options", "查询成片规格与单价"),
   quote(drama, "scripts/quote", "剧本报价", { assetIds: [""], brief }),
   action(drama, "GET", "scripts/{id}", "查询剧本操作"),
+  action(drama, "GET", "drafts", "查询待确认短剧稿"),
+  action(drama, "POST", "drafts", "免费保存自填短剧稿", {
+    assetIds: [""],
+    brief,
+    scriptText: "",
+  }),
   action(drama, "GET", "drafts/{id}", "读取剧本稿"),
+  action(drama, "POST", "drafts/{id}/copy", "免费复制已确认短剧稿", {
+    clientRequestId: "",
+  }),
   action(drama, "PUT", "drafts/{id}", "保存剧本修改", {
     version: 1,
     scriptText: "",

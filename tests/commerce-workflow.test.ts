@@ -11,7 +11,12 @@ import {
   readyReplicaUrl,
   replicaTrackingComplete,
 } from "../src/commerce-workflow.ts";
+import {
+  dramaRefundText,
+  settledDramaFailure,
+} from "../src/drama/drama-data.ts";
 import { deliveredUrl, statusText } from "../src/replica/replica-media.ts";
+import { replicaRecords } from "../src/replica/replica-records.ts";
 
 const input = {
   id: randomUUID(),
@@ -303,4 +308,98 @@ test("复刻制作失败后继续查询原单退款，网络错误可恢复，�
   assert(replicaTrackingComplete(final));
   assert.deepEqual(final.refund, { state: "COMPLETED", refundedCredits: 7 });
   assert.equal(steps.length, 0);
+});
+
+test("爆款解析终态只交接原稿，不查成片；待核对与退款按原操作事实呈现", async (t) => {
+  const flow = createCommerceWorkflow(
+    "viral-replication",
+    "demo-a",
+    new AbortController().signal,
+  );
+  const q = { ...input, path: "scripts/quote" };
+  const completed = {
+    ...input,
+    charged: true,
+    state: "COMPLETED",
+    scriptReview: true,
+  };
+  fixture(t, [
+    ["viral-replication:GET:operations/{id}", completed],
+    [
+      "viral-replication:GET:operations/{id}",
+      { ...input, charged: true, state: "RECONCILIATION_REQUIRED" },
+    ],
+    [
+      "viral-replication:GET:operations/{id}",
+      {
+        ...input,
+        charged: true,
+        state: "FAILED",
+        refund: { state: "PENDING" },
+      },
+    ],
+    [
+      "viral-replication:GET:operations/{id}",
+      {
+        ...input,
+        charged: true,
+        state: "FAILED",
+        refund: { state: "COMPLETED", refundedCredits: 7 },
+      },
+    ],
+  ]);
+  assert.deepEqual(await flow.follow(q), completed);
+  await assert.rejects(flow.follow(q), /需要平台对账/);
+  await assert.rejects(flow.follow(q), /正在处理原单退款/);
+  await assert.rejects(flow.follow(q), /已退回 7 算力/);
+});
+
+test("创作历史不交付过期媒体；短剧退款待核对不显示已退，未知结果不解锁复制", () => {
+  const result = replicaRecords(
+    [],
+    [
+      {
+        id: "creation",
+        creationId: "creation",
+        recordType: "CREATION",
+        operationId: input.id,
+        state: "COMPLETED",
+        asset: { url: "https://media.example/expired.mp4", expired: true },
+      },
+    ],
+  );
+  assert.equal(result[0].url, "");
+  assert.match(result[0].state, /失效/);
+  assert.match(
+    dramaRefundText({ state: "RECONCILIATION_REQUIRED", refundedCredits: 0 }),
+    /待核对/,
+  );
+  assert.doesNotMatch(
+    dramaRefundText({ state: "PENDING", refundedCredits: 0 }),
+    /已退/,
+  );
+  assert.equal(
+    settledDramaFailure({
+      id: "fixture",
+      phase: "FAILED",
+      refund: { state: "COMPLETED" },
+    }),
+    true,
+  );
+  assert.equal(
+    settledDramaFailure({
+      id: "fixture",
+      phase: "CONFIRMING",
+      refund: { state: "COMPLETED" },
+    }),
+    false,
+  );
+  assert.equal(
+    settledDramaFailure({
+      id: "fixture",
+      phase: "FAILED",
+      refund: { state: "PENDING" },
+    }),
+    false,
+  );
 });

@@ -30,7 +30,13 @@ const labels: Record<string, string> = {
   aspectRatio: "视频比例",
   requirements: "画面要求",
   replaceSpeech: "替换口播",
-  voiceGender: "配音声音",
+  voiceGender: "配音声音（旧请求兼容）",
+  position: "字幕位置",
+  source: "原口播文案",
+  gender: "受众性别",
+  tags: "人群标签",
+  visualStyle: "画面风格",
+  characterStyle: "人物风格",
   script: "口播文案",
   removeOriginal: "消除原字幕",
   generateNew: "生成新口播字幕",
@@ -48,6 +54,8 @@ const labels: Record<string, string> = {
   durationSeconds: "成片时长（秒）",
   version: "当前稿件版本",
   draftVersion: "稿件版本",
+  digest: "稿件摘要（按原稿返回）",
+  copyId: "副本编号（新的 UUID）",
   scriptText: "剧本正文",
   reviewId: "人物审核操作编号",
   subjectKind: "形象类型",
@@ -82,6 +90,20 @@ const fields = computed(() => {
       )
         continue;
       const next = [...path, Array.isArray(obj) ? Number(k) : k];
+      if (
+        k === "tags" &&
+        Array.isArray(v) &&
+        props.action.tool === "short-drama"
+      ) {
+        for (let index = 0; index < 3; index++)
+          list.push({
+            key: "tags",
+            path: [...next, index],
+            value: typeof v[index] === "string" ? v[index] : "",
+            label: `人群标签 ${index + 1}（选填，最多10字）`,
+          });
+        continue;
+      }
       if (v !== null && typeof v === "object") {
         collect(v, next);
         continue;
@@ -115,12 +137,46 @@ const fields = computed(() => {
         value: true,
         label: labels.replaceSpeech,
       });
+    if (audio.replaceSpeech !== false && !("voiceId" in audio))
+      list.push({
+        key: "voiceId",
+        path: ["audio", "voiceId"],
+        value: "",
+        label: labels.voiceId,
+      });
+    const subtitles = asObject(input.value.subtitles);
+    if (
+      audio.replaceSpeech !== false &&
+      subtitles.removeOriginal === true &&
+      subtitles.generateNew === true &&
+      !("position" in subtitles)
+    )
+      list.push({
+        key: "position",
+        path: ["subtitles", "position"],
+        value: "",
+        label: labels.position,
+      });
     if (audio.replaceSpeech === false)
       return list.filter(
-        (f) => !["voiceGender", "script", "generateNew"].includes(f.key),
+        (f) =>
+          ![
+            "voiceGender",
+            "voiceId",
+            "script",
+            "generateNew",
+            "position",
+          ].includes(f.key),
       );
   }
-  return list;
+  return list.filter(
+    (f) =>
+      f.key !== "position" ||
+      (props.action.path === "quote" &&
+        asObject(input.value.audio).replaceSpeech !== false &&
+        asObject(input.value.subtitles).removeOriginal === true &&
+        asObject(input.value.subtitles).generateNew === true),
+  );
 });
 const materialKeys = new Set([
   "sourceAssetId",
@@ -146,10 +202,18 @@ const strings = (values: unknown): Choice[] =>
     : [];
 function options(f: Field): Choice[] | undefined {
   if (f.key === "mode")
-    return props.modes.map((m) => ({
-      value: String(m.mode),
-      label: m.mode === "EXACT" ? "1:1 复刻" : "同款复刻",
-    }));
+    return props.modes
+      .filter((m) =>
+        props.action.path === "scripts/quote"
+          ? m.mode === "SIMILAR"
+          : props.action.path === "quote"
+            ? m.mode === "EXACT" || m.mode === input.value.mode
+            : true,
+      )
+      .map((m) => ({
+        value: String(m.mode),
+        label: m.mode === "EXACT" ? "1:1 复刻" : "同款复刻",
+      }));
   if (f.key === "resolution")
     return strings(
       (props.action.tool === "viral-replication" ? modeInfo.value : props.specs)
@@ -157,6 +221,20 @@ function options(f: Field): Choice[] | undefined {
     );
   if (f.key === "ratio") return strings(props.specs.ratios);
   if (f.key === "aspectRatio") return strings(["9:16", "3:4", "1:1", "16:9"]);
+  if (f.key === "position")
+    return [
+      { value: "", label: "跟随原片" },
+      { value: "BOTTOM", label: "底部" },
+      { value: "LOWER_THIRD", label: "偏下" },
+      { value: "CENTER", label: "居中" },
+      { value: "TOP", label: "顶部" },
+    ];
+  if (f.key === "gender")
+    return [
+      { value: "ANY", label: "不限" },
+      { value: "MALE", label: "男" },
+      { value: "FEMALE", label: "女" },
+    ];
   if (f.key === "voiceGender")
     return [
       { value: "RANDOM", label: "随机" },
@@ -185,9 +263,18 @@ function options(f: Field): Choice[] | undefined {
     (f.key === "id" && props.action.path.startsWith("presets/"))
   ) {
     return props.voices
-      .filter((v) => f.key !== "voiceId" || v.status === "READY")
+      .filter(
+        (v) =>
+          props.action.tool === "viral-replication" ||
+          f.key !== "voiceId" ||
+          v.status === "READY",
+      )
       .map((v) => ({
-        value: String(f.key === "id" ? v.id : v.voiceId),
+        value: String(
+          props.action.tool === "viral-replication" || f.key === "id"
+            ? v.id
+            : v.voiceId,
+        ),
         label: String(v.name) + (f.key === "id" ? ` · ${v.status}` : ""),
       }));
   }
@@ -205,19 +292,33 @@ function update(f: Field, e: Event) {
   let node = next;
   for (const part of f.path.slice(0, -1)) node = node[part];
   node[f.path[f.path.length - 1]] = value;
+  if (f.key === "tags")
+    next.brief.audience.tags = next.brief.audience.tags
+      .filter((tag: unknown) => typeof tag === "string" && tag.trim())
+      .map((tag: string) => tag.trim());
   if (f.key === "replaceSpeech") {
     next.subtitles ??= { removeOriginal: true, generateNew: false };
     if (value === false) {
       delete next.audio.voiceGender;
+      delete next.audio.voiceId;
       delete next.audio.script;
       next.subtitles.generateNew = false;
     } else {
       next.audio.voiceGender ??= "RANDOM";
+      next.audio.voiceId ??= "";
       next.audio.script ??= "";
     }
   }
   if (f.key === "removeOriginal" && value === false)
     next.subtitles.generateNew = false;
+  if (f.key === "position" && value === "") delete next.subtitles.position;
+  if (
+    next.subtitles &&
+    (next.audio?.replaceSpeech === false ||
+      next.subtitles.removeOriginal !== true ||
+      next.subtitles.generateNew !== true)
+  )
+    delete next.subtitles.position;
   if (f.key === "mode") {
     const m = props.modes.find((m) => m.mode === value);
     next.recipe = value === "EXACT" ? "direct-edit" : "first-frame";
@@ -240,10 +341,10 @@ function update(f: Field, e: Event) {
      <template v-else>
        <span>{{ f.label }}</span>
        <select v-if="options(f)" :value="f.value" :disabled="disabled" @change="update(f,$event)">
-         <option disabled value="">请选择</option><option v-for="o in options(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
+         <option v-if="f.key!=='position'" disabled value="">请选择</option><option v-for="o in options(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
        </select>
-       <textarea v-else-if="['text','requirements','script','scriptText','prompt'].includes(f.key)" :value="String(f.value)" :disabled="disabled" rows="3" @input="update(f,$event)" />
-       <input v-else :type="['durationSeconds','draftVersion','version'].includes(f.key)?'number':'text'" :value="f.value" :disabled="disabled" @input="update(f,$event)" />
+       <textarea v-else-if="['text','requirements','script','scriptText','prompt','source'].includes(f.key)" :value="String(f.value)" :disabled="disabled" rows="3" @input="update(f,$event)" />
+       <input v-else :type="['durationSeconds','draftVersion','version'].includes(f.key)?'number':'text'" :value="f.value" :disabled="disabled" :maxlength="f.key==='tags'?10:undefined" @input="f.key!=='tags' && update(f,$event)" @change="f.key==='tags' && update(f,$event)" />
      </template>
    </label>
  </div>

@@ -15,6 +15,7 @@ export type CommerceQuote = {
   state: string;
   charged: boolean;
   expiresAt: string;
+  pricingBreakdown?: JsonObject;
 };
 
 export function mediaUrl(value: unknown): string {
@@ -73,6 +74,9 @@ export function parseCommerceQuote(
     state: q.state,
     charged: q.charged,
     expiresAt: q.expiresAt,
+    ...(q.pricingBreakdown
+      ? { pricingBreakdown: asObject(q.pricingBreakdown) }
+      : {}),
   };
 }
 
@@ -231,6 +235,8 @@ export function createCommerceWorkflow(
     params: JsonObject = {},
     signal?: AbortSignal,
   ) => call<T>(`${tool}:GET:${path}`, params, signal);
+  const write = (path: string, params: JsonObject, signal?: AbortSignal) =>
+    call(`${tool}:POST:${path}`, params, signal);
   const update = (path: string, params: JsonObject, signal?: AbortSignal) =>
     call(`${tool}:PUT:${path}`, params, signal);
 
@@ -349,14 +355,25 @@ export function createCommerceWorkflow(
     const active = linked(signal);
     active.throwIfAborted();
     const script = tool === "short-drama" && q.path === "scripts/quote";
+    const replicaScript =
+      tool === "viral-replication" && q.path === "scripts/quote";
+    const rewrite = tool === "viral-replication" && q.path === "script/quote";
     const replica =
-      tool === "viral-replication" ? createReplicaReader(q, read) : undefined;
+      tool === "viral-replication" && !replicaScript && !rewrite
+        ? createReplicaReader(q, read)
+        : undefined;
     const readNext = async (_: string, pollingSignal: AbortSignal) => {
       const attempt = AbortSignal.any([active, pollingSignal]);
       if (replica) return replica(attempt);
       return checkIdentity(
         await read(
-          script ? "scripts/{id}" : "videos/{id}",
+          rewrite
+            ? "script/{id}"
+            : replicaScript
+              ? "operations/{id}"
+              : script
+                ? "scripts/{id}"
+                : "videos/{id}",
           { id: q.id },
           attempt,
         ),
@@ -375,11 +392,30 @@ export function createCommerceWorkflow(
       apply(row) {
         lastError = undefined;
         onStatus?.(row);
-        if (tool === "viral-replication" && !replicaTrackingComplete(row))
+        if (
+          tool === "viral-replication" &&
+          !replicaScript &&
+          !rewrite &&
+          !replicaTrackingComplete(row)
+        )
           return false;
         const failed = failure(row);
         if (failed || row.state === "QUOTED") {
           rejectResult(new Error(failed ?? "原单尚未确认。"));
+          return true;
+        }
+        if (rewrite && row.state === "COMPLETED") {
+          if (typeof row.script === "string" && row.script.trim())
+            resolveResult(row);
+          else rejectResult(new Error("原单未返回可用口播，请核对原操作。"));
+          return true;
+        }
+        if (
+          replicaScript &&
+          row.state === "COMPLETED" &&
+          row.scriptReview === true
+        ) {
+          resolveResult(row);
           return true;
         }
         if (
@@ -438,6 +474,7 @@ export function createCommerceWorkflow(
   }
   return {
     read,
+    write,
     update,
     upload,
     uploadAsset,

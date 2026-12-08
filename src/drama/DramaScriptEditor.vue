@@ -1,8 +1,23 @@
 <script setup lang="ts">
-import type { DramaScript } from "./drama-data.ts";
+import type { DramaScript, Shot } from "./drama-data.ts";
 
 const script = defineModel<DramaScript>({ required: true });
 defineProps<{ disabled: boolean }>();
+function speakerOptions(current?: string) {
+  return [
+    ...new Set([
+      ...script.value.characters
+        .map((character) => character.name)
+        .filter(Boolean),
+      "旁白",
+      ...(current ? [current] : []),
+    ]),
+  ];
+}
+function setSpeaker(shot: Shot, event: Event) {
+  shot.speaker = (event.target as HTMLSelectElement).value;
+  if (!shot.speaker) shot.line = "";
+}
 </script>
 
 <template>
@@ -21,7 +36,7 @@ defineProps<{ disabled: boolean }>();
       <summary>镜头 {{ index+1 }} · {{ shot.start }}–{{ shot.end }} 秒 · {{ shot.beat }}</summary>
       <label>分镜 {{ index+1 }} 画面<textarea v-model="shot.visual" class="ui-control ui-control--textarea" maxlength="200" /></label>
       <label>台词<textarea v-model="shot.line" class="ui-control ui-control--textarea" maxlength="80" /></label>
-      <label>说话人<input v-model="shot.speaker" class="ui-control" /></label>
+      <label>说话人<select :value="shot.speaker" class="ui-control" @change="setSpeaker(shot,$event)"><option v-if="shot.speaker===undefined" :value="undefined">未指定（旧稿）</option><option value="">无台词</option><option v-for="name in speakerOptions(shot.speaker)" :key="name" :value="name">{{ name }}</option></select></label>
       <label>节拍<input v-model="shot.beat" class="ui-control" maxlength="12" /></label>
       <label>景别与运镜<input v-model="shot.camera" class="ui-control" maxlength="40" /></label>
       <label>语气<input v-model="shot.tone" class="ui-control" maxlength="20" /></label>

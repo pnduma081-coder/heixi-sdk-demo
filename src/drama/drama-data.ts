@@ -1,21 +1,5 @@
 import type { JsonObject } from "../../shared/types.ts";
 
-export const genders = { 不限: "ANY", 男: "MALE", 女: "FEMALE" } as const;
-export const ageGroups = ["18-23", "24-30", "31-40", "41-49", "50+"];
-export const audienceTags = [
-  "Z世代",
-  "精致妈妈",
-  "新锐白领",
-  "资深中产",
-  "都市蓝领",
-  "小镇青年",
-];
-export const storyStyles = [
-  ["都市逆袭", "爽点密集"],
-  ["闺蜜反转", "轻喜种草"],
-  ["古风情缘", "氛围感强"],
-  ["家庭温情", "共鸣真实"],
-];
 export const products = [
   { name: "自然浓密假睫毛", image: "/drama/catalog-lashes.jpg" },
   { name: "三簇仙子毛假睫毛", image: "/drama/catalog-clusters.jpg" },
@@ -51,14 +35,35 @@ export type DramaScript = {
 export type Draft = {
   id: string;
   version: number;
+  status?: "DRAFT" | "SUBMITTED";
+  source?: "AI" | "CUSTOM";
   script?: DramaScript;
   scriptText?: string;
   brief?: JsonObject;
   images?: { assetId: string; url?: string }[];
 };
+export type DraftSummary = {
+  id: string;
+  source: "AI" | "CUSTOM";
+  status: "DRAFT";
+  title: string;
+  productName: string;
+  durationSeconds: number;
+  version: number;
+  updatedAt: string;
+};
 export type VideoRecord = {
   id: string;
   phase?: string;
+  draftId?: string;
+  speed?: "standard";
+  progress?: {
+    stage: "split" | "key_image" | "segments" | "export" | "done";
+    keyImage?: string;
+    segments?: { start: number; end: number; state: string }[];
+    characters?: { name: string; state: string }[];
+    scenes?: { name: string; state: string }[];
+  };
   title?: string;
   productName?: string;
   durationSeconds?: number;
@@ -72,7 +77,8 @@ export type VideoRecord = {
 };
 export function phaseLabel(phase?: string) {
   const labels: Record<string, string> = {
-    PLANNING: "生成方案中",
+    PLANNING: "拆分剧本中",
+    EXPORTING: "拼接成片中",
     CONFIRMING: "待核对",
     GENERATING: "视频生成中",
     STITCHING: "合片中",
@@ -87,4 +93,31 @@ export function phaseLabel(phase?: string) {
     COMPLETED: "已完成",
   };
   return phase ? (labels[phase] ?? phase) : "待查询";
+}
+
+export function videoPhaseLabel(video: VideoRecord) {
+  if (video.phase !== "GENERATING" || !video.progress)
+    return phaseLabel(video.phase);
+  const labels: Record<string, string> = {
+    split: "拆分剧本中",
+    key_image: "生成角色与场景参考图",
+    segments: "分段视频生成中",
+    export: "拼接成片中",
+    done: "已完成",
+  };
+  return labels[video.progress.stage] ?? phaseLabel(video.phase);
+}
+
+export function dramaRefundText(refund?: VideoRecord["refund"]) {
+  if (!refund || refund.state === "NONE") return "";
+  if (refund.state === "COMPLETED")
+    return typeof refund.refundedCredits === "number"
+      ? `已退款 ${refund.refundedCredits} 算力`
+      : "已退款";
+  return refund.state === "PENDING"
+    ? "退款处理中，请继续查询原单。"
+    : "退款状态待核对，请保留原单。";
+}
+export function settledDramaFailure(row: VideoRecord) {
+  return row.phase === "FAILED" && row.refund?.state === "COMPLETED";
 }

@@ -61,12 +61,19 @@ const modes = ref<JsonObject[]>([]),
   voices = ref<JsonObject[]>([]),
   templates = ref<JsonObject[]>([]);
 const catalogueReady = ref(false);
+const restoredRequest = ref(false);
 const consentId = ref("");
 function normalizeSpecs(input: JsonObject) {
-  if (!props.workspaceTool || !catalogueReady.value) return;
+  if (restoredRequest.value || !props.workspaceTool || !catalogueReady.value)
+    return;
   if (tool.value === "viral-replication" && "mode" in input) {
-    const mode =
-      modes.value.find((m) => m.mode === input.mode) ?? modes.value[0];
+    const requestedMode =
+      action.value.path === "scripts/quote"
+        ? "SIMILAR"
+        : action.value.path === "quote"
+          ? "EXACT"
+          : input.mode;
+    const mode = modes.value.find((m) => m.mode === requestedMode);
     if (!mode) return;
     input.mode = mode.mode;
     input.recipe = mode.mode === "EXACT" ? "direct-edit" : "first-frame";
@@ -89,6 +96,7 @@ function normalizeSpecs(input: JsonObject) {
   }
 }
 function fillAssets(input: JsonObject) {
+  if (restoredRequest.value) return;
   const imageIds = uploads.value
     .filter((item) => !item.video)
     .map((item) => item.id);
@@ -104,6 +112,7 @@ function fillAssets(input: JsonObject) {
     });
 }
 function reset() {
+  restoredRequest.value = false;
   readReplica = undefined;
   queriedExportId.value = "";
   const input = JSON.parse(JSON.stringify(action.value.params));
@@ -140,8 +149,12 @@ function loadCatalogue() {
   return run(async () => {
     const get = (path: string) => call(`${tool.value}:GET:${path}`, {});
     if (tool.value === "viral-replication") {
-      const rows = await get("options");
+      const [rows, voiceRows] = await Promise.all([
+        get("options"),
+        get("voices"),
+      ]);
       modes.value = Array.isArray(rows) ? rows.map(asObject) : [];
+      voices.value = Array.isArray(voiceRows) ? voiceRows.map(asObject) : [];
     } else if (tool.value === "short-drama")
       specs.value = await get("video/options");
     else {
@@ -208,6 +221,7 @@ function execute() {
 }
 function restore(r: RequestRecord) {
   actionId.value = r.operation;
+  restoredRequest.value = true;
   editor.value = pretty(r.body);
   response.value = r.response;
   error.value = "";
@@ -231,7 +245,11 @@ function applyStatus(current: JsonObject) {
     current.inputDigest === q.inputDigest &&
     current.credits === q.credits &&
     Date.parse(String(current.expiresAt)) > Date.now();
-  if (tool.value === "viral-replication" && action.value.path === "quote")
+  if (
+    tool.value === "viral-replication" &&
+    (action.value.path === "quote" ||
+      action.value.path === "drafts/{id}/videos/quote")
+  )
     return replicaTrackingComplete(current);
   return !["ACCEPTED", "RUNNING", "REFUND_PENDING"].includes(
     String(current.state),
@@ -241,7 +259,8 @@ const poller = new GenerationPoller<JsonObject>({
   read: (clientRequestId, signal) => {
     if (
       tool.value === "viral-replication" &&
-      action.value.path === "quote" &&
+      (action.value.path === "quote" ||
+        action.value.path === "drafts/{id}/videos/quote") &&
       typeof displayed.value?.id === "string"
     ) {
       readReplica ??= createReplicaReader(
@@ -274,7 +293,11 @@ function query() {
   return run(async () => {
     if (!displayed.value) return;
     const clientRequestId = String(displayed.value.clientRequestId);
-    if (tool.value === "viral-replication" && action.value.path === "quote")
+    if (
+      tool.value === "viral-replication" &&
+      (action.value.path === "quote" ||
+        action.value.path === "drafts/{id}/videos/quote")
+    )
       poller.start(clientRequestId);
     else await poller.refresh(clientRequestId);
   });
@@ -290,9 +313,11 @@ function confirm() {
       return;
     canConfirm.value = false;
     const current =
-      tool.value === "viral-replication" && action.value.path === "quote"
+      tool.value === "viral-replication" &&
+      (action.value.path === "quote" ||
+        action.value.path === "drafts/{id}/videos/quote")
         ? await replicaFlow.confirm(
-            parseCommerceQuote(q, "quote", String(q.clientRequestId)),
+            parseCommerceQuote(q, action.value.path, String(q.clientRequestId)),
           )
         : await call("confirm", {
             clientRequestId: q.clientRequestId,

@@ -157,7 +157,9 @@ test("纯 API 报价按用户恢复，显式确认后响应丢失只查原操作
   const user = store.user("demo-a"),
     draftId = randomUUID(),
     clientRequestId = randomUUID();
-  const a = commerceActions.find((a) => a.path === "drafts/{id}/videos/quote");
+  const a = commerceActions.find(
+    (a) => a.tool === "short-drama" && a.path === "drafts/{id}/videos/quote",
+  );
   assert(a);
   const input = {
     id: draftId,

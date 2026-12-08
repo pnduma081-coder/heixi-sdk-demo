@@ -9,6 +9,12 @@ export const media = (tool, operationId) =>
 export function commerceFixture() {
   const calls = [];
   const replicaOutputs = new Map();
+  const replicaDrafts = new Map();
+  const dramaCopies = new Map();
+  const customDramaDrafts = new Map();
+  let loseDramaCopyResponse = false;
+  let loseReplicaCopyResponse = false;
+  let loseCustomDraftResponse = false;
   const replicaOptions = [
     {
       mode: "SIMILAR",
@@ -30,6 +36,16 @@ export function commerceFixture() {
   const draft = {
     id: randomUUID(),
     version: 2,
+    status: "DRAFT",
+    source: "AI",
+    brief: {
+      productName: "合成保温杯",
+      sellingPoints: "便携保温",
+      audience: { gender: "ANY", ageGroup: "24-30", tags: [] },
+      storyStyle: "家庭温情",
+      durationSeconds: 20,
+    },
+    images: [{ assetId: randomUUID(), url: `${mediaOrigin}/legacy.png` }],
     durationSeconds: 20,
     script: {
       title: "合成保温杯",
@@ -82,7 +98,7 @@ export function commerceFixture() {
     if (file) {
       assert(file instanceof File && file.size > 0);
       const id = randomUUID();
-      uploads.push({ id, path, type: file.type });
+      uploads.push({ id, path, type: file.type, name: file.name });
       return {
         [path === "video-workflows/viral-replication/images"
           ? "id"
@@ -92,8 +108,113 @@ export function commerceFixture() {
     }
     assert.equal(category, "video-workflows");
     assert(["viral-replication", "short-drama"].includes(tool));
+    if (tool === "viral-replication" && endpoint === "source-speech") {
+      assert.equal(method, "POST");
+      assert.equal(typeof body.sourceAssetId, "string");
+      return { state: "COMPLETED", text: "这只保温杯轻巧便携，杯身保温设计。" };
+    }
     if (tool === "viral-replication" && endpoint === "options")
       return replicaOptions;
+    if (tool === "viral-replication" && endpoint === "voices")
+      return [
+        {
+          id: "longanhuan",
+          name: "龙安欢",
+          gender: "FEMALE",
+          description: "合成女声",
+        },
+        {
+          id: "longanlang_v3",
+          name: "龙安朗",
+          gender: "MALE",
+          description: "合成男声",
+        },
+      ];
+    if (tool === "viral-replication" && endpoint === "creations")
+      return {
+        items: operations
+          .filter((q) => q.tool === tool && q.charged && q.endpoint === "quote")
+          .map((q) => ({
+            ...q,
+            recordType: "LEGACY",
+            ...(replicaOutputs.get(q.id)?.item ?? {}),
+            operationId: q.id,
+          }))
+          .concat(
+            [...replicaDrafts.values()].map((draft) => {
+              const render = operations.find(
+                (q) => q.referenceDraftId === draft.id && q.charged,
+              );
+              const output = render && replicaOutputs.get(render.id)?.item;
+              return {
+                id: draft.creationId,
+                creationId: draft.creationId,
+                recordType: "CREATION",
+                currentDraftId: draft.id,
+                sourceOperationId: draft.sourceOperationId,
+                latestPlanningOperationId: draft.copiedFromDraftId
+                  ? null
+                  : draft.sourceOperationId,
+                renderOperationId: render?.id ?? null,
+                operationId: render?.id ?? draft.sourceOperationId,
+                createdAt: new Date().toISOString(),
+                scriptDraft: draft,
+                state: render
+                  ? output?.status === "READY"
+                    ? "COMPLETED"
+                    : "PROCESSING"
+                  : "DRAFT",
+                ...(output?.asset
+                  ? { asset: output.asset }
+                  : output?.status === "READY"
+                    ? { assetUnavailable: true }
+                    : {}),
+              };
+            }),
+          ),
+        nextCursor: null,
+      };
+    if (
+      tool === "viral-replication" &&
+      parts[0] === "drafts" &&
+      parts.length <= 3
+    ) {
+      const draft = replicaDrafts.get(parts[1]);
+      assert(draft, "原稿不存在");
+      if (parts[2] === "copy") {
+        assert.equal(method, "POST");
+        assert.equal(draft.status, "SUBMITTED");
+        assert.equal(body.version, draft.version);
+        assert.equal(body.digest, draft.digest);
+        if (replicaDrafts.has(body.copyId))
+          return replicaDrafts.get(body.copyId);
+        const copied = {
+          ...structuredClone(draft),
+          id: body.copyId,
+          creationId: randomUUID(),
+          status: "DRAFT",
+          submittedOperationId: null,
+          copiedFromDraftId: draft.id,
+        };
+        replicaDrafts.set(copied.id, copied);
+        return copied;
+      }
+      if (method === "PUT") {
+        assert.equal(draft.status, "DRAFT");
+        assert.equal(body.version, draft.version);
+        assert.equal(body.digest, draft.digest);
+        assert.deepEqual(
+          body.script.shots.map(({ id, start, end }) => ({ id, start, end })),
+          draft.script.shots.map(({ id, start, end }) => ({ id, start, end })),
+        );
+        draft.script = body.script;
+        draft.version++;
+        draft.digest = createHash("sha256")
+          .update(JSON.stringify(body.script))
+          .digest("hex");
+      }
+      return draft;
+    }
     if (endpoint === "video/options")
       return {
         resolutions: ["720p", "1080p"],
@@ -101,24 +222,130 @@ export function commerceFixture() {
         rates: { "720p": 1, "1080p": 2 },
         segmentMaxSeconds: 10,
       };
+    if (
+      tool === "short-drama" &&
+      method === "POST" &&
+      parts[0] === "drafts" &&
+      parts[2] === "copy"
+    ) {
+      assert.equal(parts[1], draft.id);
+      assert.equal(draft.status, "SUBMITTED");
+      assert.deepEqual(Object.keys(body), ["clientRequestId"]);
+      let copy = dramaCopies.get(body.clientRequestId);
+      if (!copy) {
+        copy = {
+          ...structuredClone(draft),
+          id: randomUUID(),
+          version: 1,
+          status: "DRAFT",
+        };
+        dramaCopies.set(body.clientRequestId, copy);
+      }
+      return copy;
+    }
+    if (tool === "short-drama" && endpoint === "drafts") {
+      if (method === "POST") {
+        assert.deepEqual(Object.keys(body).sort(), [
+          "assetIds",
+          "brief",
+          "scriptText",
+        ]);
+        assert(
+          typeof body.scriptText === "string" &&
+            body.scriptText.trim().length <= 3000,
+        );
+        assert(
+          Number.isInteger(body.brief.durationSeconds) &&
+            body.brief.durationSeconds >= 15 &&
+            body.brief.durationSeconds <= 60,
+        );
+        const created = {
+          id: randomUUID(),
+          status: "DRAFT",
+          source: "CUSTOM",
+          version: 1,
+          brief: body.brief,
+          scriptText: body.scriptText,
+          images: body.assetIds.map((assetId) => ({
+            assetId,
+            url: `${mediaOrigin}/image.png`,
+          })),
+        };
+        customDramaDrafts.set(created.id, created);
+        return created;
+      }
+      return {
+        items: [draft, ...dramaCopies.values(), ...customDramaDrafts.values()]
+          .filter((row) => row.status === "DRAFT")
+          .map((row) => ({
+            ...row,
+            title: row.script?.title || row.brief?.productName || "待确认稿",
+            productName: row.brief?.productName,
+            durationSeconds: row.brief?.durationSeconds,
+            createdAt: new Date().toISOString(),
+          })),
+        nextCursor: null,
+      };
+    }
+    if (
+      tool === "short-drama" &&
+      parts[0] === "drafts" &&
+      parts.length === 2 &&
+      customDramaDrafts.has(parts[1])
+    ) {
+      const current = customDramaDrafts.get(parts[1]);
+      if (method === "PUT") {
+        assert.equal(body.version, current.version);
+        current.version++;
+        current.scriptText = body.scriptText;
+      }
+      return current;
+    }
     if (method === "POST" && parts.at(-1) === "quote") {
       assert(
         body.clientRequestId &&
           !operations.some((q) => q.clientRequestId === body.clientRequestId),
       );
       let credits = endpoint === "scripts/quote" ? 5 : 40;
+      let referenceDraftId;
       if (tool === "viral-replication") {
-        const mode = replicaOptions.find((item) => item.mode === body.mode);
-        assert(mode?.recipes.includes(body.recipe));
-        assert(Object.hasOwn(mode.rates, body.resolution));
-        assert.equal(typeof body.audio?.replaceSpeech, "boolean");
-        assert.equal(typeof body.subtitles?.removeOriginal, "boolean");
-        assert.equal(typeof body.subtitles?.generateNew, "boolean");
-        if (!body.audio.replaceSpeech) assert(!("script" in body.audio));
-        if (body.subtitles.generateNew)
-          assert(body.audio.replaceSpeech && body.subtitles.removeOriginal);
-        // 上传的合成 MP4 为 4 秒；用请求所选规格的替身商户报价。
-        credits = 4 * mode.rates[body.resolution];
+        if (endpoint === "script/quote") {
+          assert(typeof body.source === "string" && body.source.length <= 500);
+          assert(
+            typeof body.productName === "string" &&
+              body.productName.length <= 20,
+          );
+          credits = 2;
+        } else if (endpoint === "scripts/quote") {
+          assert.equal(body.mode, "SIMILAR");
+          assert.equal(body.audio, undefined);
+          assert.equal(body.requirements, undefined);
+          assert.equal(typeof body.subtitles.generateNew, "boolean");
+          credits = 0;
+        } else if (parts[0] === "drafts") {
+          const draft = replicaDrafts.get(parts[1]);
+          assert(draft);
+          assert.equal(body.version, draft.version);
+          assert.equal(body.digest, draft.digest);
+          assert.deepEqual(Object.keys(body).sort(), [
+            "clientRequestId",
+            "digest",
+            "version",
+          ]);
+          referenceDraftId = draft.id;
+          credits = 24;
+        } else {
+          const mode = replicaOptions.find((item) => item.mode === body.mode);
+          assert(mode?.recipes.includes(body.recipe));
+          assert(Object.hasOwn(mode.rates, body.resolution));
+          assert.equal(typeof body.audio?.replaceSpeech, "boolean");
+          assert.equal(typeof body.subtitles?.removeOriginal, "boolean");
+          assert.equal(typeof body.subtitles?.generateNew, "boolean");
+          if (!body.audio.replaceSpeech) assert(!("script" in body.audio));
+          if (body.subtitles.generateNew)
+            assert(body.audio.replaceSpeech && body.subtitles.removeOriginal);
+          credits = 4 * mode.rates[body.resolution];
+        }
       }
       const q = {
         id: randomUUID(),
@@ -133,6 +360,32 @@ export function commerceFixture() {
         charged: false,
         expiresAt: new Date(Date.now() + 120000).toISOString(),
         tool,
+        ...(tool === "viral-replication" &&
+          endpoint === "scripts/quote" && { scriptReview: true }),
+        ...(referenceDraftId && {
+          referenceDraftId,
+          pricingBreakdown: {
+            sourceDuration: 4,
+            imageCount: 1,
+            billableVideoSeconds: 4,
+            totalCredits: 24,
+            items: [
+              {
+                stageCode: "PLANNING",
+                quantity: 1,
+                unitCredits: 5,
+                credits: 5,
+              },
+              { stageCode: "RENDER", quantity: 1, unitCredits: 3, credits: 3 },
+              {
+                stageCode: "REPLICATE_VIDEO",
+                quantity: 4,
+                unitCredits: 4,
+                credits: 16,
+              },
+            ],
+          },
+        }),
         endpoint,
         input: body,
       };
@@ -179,23 +432,92 @@ export function commerceFixture() {
         quoteVersion: q.quoteVersion,
         inputDigest: q.inputDigest,
       });
-      if (q.tool === "viral-replication") {
+      if (q.tool === "viral-replication" && q.scriptReview) {
+        replicaDrafts.set(q.id, {
+          id: q.id,
+          sourceOperationId: q.id,
+          creationId: randomUUID(),
+          version: 1,
+          digest: "b".repeat(64),
+          status: "DRAFT",
+          duration: 4,
+          modelAudio: true,
+          replaceSpeech: false,
+          sceneCuts: [{ shotId: "shot-1", time: 2 }],
+          submittedOperationId: null,
+          script: {
+            narration: "轻快自然的生活氛围",
+            shots: [
+              {
+                id: "shot-1",
+                start: 0,
+                end: 4,
+                picture: "商品在桌面上",
+                action: "0–2秒：展示商品细节\n2秒切换画面\n2–4秒：展示商品使用",
+                camera: "中景",
+                dialogue: "便携好用",
+              },
+            ],
+          },
+        });
+      } else if (
+        q.tool === "viral-replication" &&
+        q.endpoint !== "script/quote"
+      ) {
+        if (q.referenceDraftId) {
+          const draft = replicaDrafts.get(q.referenceDraftId);
+          draft.status = "SUBMITTED";
+          draft.submittedOperationId = q.id;
+        }
         replicaOutputs.set(q.id, {
           generation: "RUNNING",
           item: {
             id: randomUUID(),
             createdAt: new Date().toISOString(),
             status: "PROCESSING",
-            phase: q.input.audio.replaceSpeech ? "SEPARATE" : "SEGMENTS",
+            phase: q.input.audio?.replaceSpeech ? "SEPARATE" : "SEGMENTS",
             asset: null,
           },
         });
       }
+      if (q.tool === "short-drama" && q.endpoint === "scripts/quote") {
+        draft.brief = q.input.brief;
+        draft.images = q.input.assetIds.map((assetId) => ({
+          assetId,
+          url: `${mediaOrigin}/image.png`,
+        }));
+      }
+      if (q.tool === "short-drama" && q.endpoint.includes("/videos/quote"))
+        draft.status = "SUBMITTED";
       q.charged = true;
       q.state = "ACCEPTED";
       return q;
     }
     assert.equal(method, "GET");
+    if (q.tool === "viral-replication" && parts[0] === "script")
+      return {
+        id: q.id,
+        state: "COMPLETED",
+        credits: q.credits,
+        script: "轻巧保温杯，随身带走温暖。",
+        refund: { state: "NONE" },
+      };
+    if (
+      q.tool === "viral-replication" &&
+      parts[0] === q.id &&
+      parts[1] === "inputs"
+    ) {
+      assert(q.charged);
+      return {
+        delivery: {
+          audio: q.input.audio,
+          subtitles: q.input.subtitles,
+          aspectRatio: q.input.aspectRatio ?? "9:16",
+        },
+        detectedSubtitlePosition: "LOWER_THIRD",
+        ratio: "9:16",
+      };
+    }
     if (parts[0] === "operations") {
       if (q.charged) q.state = "COMPLETED";
       return q;
@@ -247,16 +569,38 @@ export function commerceFixture() {
         const user =
           url.searchParams.get("externalUserId") || body.externalUserId;
         assert.equal(user, "demo-user-a");
-        return Response.json({
-          code: 0,
-          data: dispatch(
-            url.pathname.slice("/api/v1/open/".length),
-            init.method,
-            body,
-            init.body instanceof FormData ? init.body.get("file") : undefined,
-            user,
-          ),
-        });
+        const data = dispatch(
+          url.pathname.slice("/api/v1/open/".length),
+          init.method,
+          body,
+          init.body instanceof FormData ? init.body.get("file") : undefined,
+          user,
+        );
+        if (
+          loseDramaCopyResponse &&
+          url.pathname.includes("/short-drama/drafts/") &&
+          url.pathname.endsWith("/copy")
+        ) {
+          loseDramaCopyResponse = false;
+          return Response.json({ message: "复制响应丢失" }, { status: 502 });
+        }
+        if (
+          loseReplicaCopyResponse &&
+          url.pathname.includes("/viral-replication/drafts/") &&
+          url.pathname.endsWith("/copy")
+        ) {
+          loseReplicaCopyResponse = false;
+          return Response.json({ message: "复制响应丢失" }, { status: 502 });
+        }
+        if (
+          loseCustomDraftResponse &&
+          init.method === "POST" &&
+          url.pathname.endsWith("/short-drama/drafts")
+        ) {
+          loseCustomDraftResponse = false;
+          return Response.json({ message: "保存响应丢失" }, { status: 502 });
+        }
+        return Response.json({ code: 0, data });
       } catch (error) {
         errors.push(error);
         throw error;
@@ -271,6 +615,18 @@ export function commerceFixture() {
     saves,
     errors,
     draft,
+    replicaDrafts,
+    dramaCopies,
+    customDramaDrafts,
+    failNextCustomDraft: () => {
+      loseCustomDraftResponse = true;
+    },
+    failNextReplicaCopy: () => {
+      loseReplicaCopyResponse = true;
+    },
+    failNextDramaCopy: () => {
+      loseDramaCopyResponse = true;
+    },
     calls,
     setReplicaUnitPrice(mode, resolution, rate) {
       const option = replicaOptions.find((item) => item.mode === mode);

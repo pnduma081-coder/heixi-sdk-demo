@@ -16,6 +16,11 @@ export function commerceInput(action: CommerceAction, params: JsonObject) {
   ) {
     const audio = object(body.audio);
     const { replaceSpeech } = audio;
+    if (
+      audio.voiceId !== undefined &&
+      (typeof audio.voiceId !== "string" || !audio.voiceId.trim())
+    )
+      throw new AppError(400, "请选择具体配音音色；恢复旧请求时保持原字段。");
     if (replaceSpeech !== undefined && typeof replaceSpeech !== "boolean")
       throw new AppError(400, "替换口播字段须为布尔值");
     if (replaceSpeech === false && Object.hasOwn(audio, "script"))

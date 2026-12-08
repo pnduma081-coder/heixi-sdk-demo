@@ -170,6 +170,22 @@
   padding: 14px 18px;
   min-height: 54px;
 }
+.rp-script-review {
+  grid-area: form;
+}
+.rp-script-review > fieldset.rp-fields {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+}
+.rp-script-review .rp-label:has(textarea) {
+  display: grid;
+  gap: 8px;
+}
+.rp-script-review textarea {
+  height: auto;
+  min-height: 68px;
+}
 #rpForm {
   border-color: var(--rp-line);
 }
@@ -459,6 +475,7 @@
 }
 .rp-fields #rpScript {
   display: block;
+  height: auto;
   line-height: 1.6;
   min-height: 62px;
 }
