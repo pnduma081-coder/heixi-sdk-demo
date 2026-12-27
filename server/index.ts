@@ -16,6 +16,7 @@ import {
   startupSdkVersion,
 } from "../shared/sdk-release.ts";
 import { type Config, loadConfig, root } from "./config.ts";
+import { quoteOnlyTransport } from "./connection.ts";
 import { EventPoller } from "./event-poller.ts";
 import { localReadTransport } from "./f065-local.ts";
 import { createHandler, errorResponse } from "./http.ts";
@@ -64,7 +65,16 @@ export function createFrontendServer(
 export async function startDemo(
   config: Config,
   tlsDirectory = resolve(root, ".local/tls"),
+  quoteOnly = false,
 ) {
+  if (quoteOnly) {
+    if (config.public.sdkVersion !== "0.6.0" || config.public.sdkMode)
+      throw new Error("核价模式仅支持正式 SDK 0.6.0");
+    config = {
+      ...config,
+      public: { ...config.public, quoteOnly: true, callbacksReady: false },
+    };
+  }
   const hostOrigin = config.public.hostOrigin;
   const listenOrigin = config.listenOrigin || hostOrigin;
   const useHttps = new URL(listenOrigin).protocol === "https:";
@@ -91,7 +101,9 @@ export async function startDemo(
           fetch,
           config.localCreditsEnabled === true,
         )
-      : fetch,
+      : quoteOnly
+        ? quoteOnlyTransport(config.apiOrigin)
+        : fetch,
     {
       version: local ? "0.4.0" : resolveSdkVersion(config.public.sdkVersion),
       accessKey: config.accessKey,
@@ -217,6 +229,10 @@ export async function startDemo(
         console.info(
           `商户工作台（SDK ${config.public.sdkVersion}）：${hostOrigin}/`,
         );
+        if (quoteOnly)
+          console.info(
+            "核价模式已开启，禁止批准、确认、提交和生成，暂停事件轮询。",
+          );
         if (hostOrigin !== listenOrigin)
           console.info(`本机回源监听：${listenOrigin}`);
         if (publicPage && !local && config.public.apiReady)
@@ -246,7 +262,7 @@ export async function startDemo(
   );
   results.onActivity = (userId) => poller.wake(userId);
   const pollTimer =
-    !local && config.public.apiReady
+    !local && !quoteOnly && config.public.apiReady
       ? setInterval(() => {
           void poller.tick();
         }, 1000)
@@ -271,6 +287,8 @@ if (process.argv[1] === import.meta.filename) {
       https: process.argv.includes("--https"),
       sdkVersion: startupSdkVersion(process.argv),
     }),
+    undefined,
+    process.argv.includes("--quote-only"),
   );
   for (const signal of ["SIGINT", "SIGTERM"])
     process.on(signal, () => {

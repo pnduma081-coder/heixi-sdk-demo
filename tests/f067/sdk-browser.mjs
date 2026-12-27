@@ -1,6 +1,7 @@
 // 真实候选 IIFE 运行在两个隔离的 HTTPS origin；宿主页面、launch 和会员页由本机提供。
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createServer, request as httpRequest } from "node:http";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,17 +15,32 @@ import { ResultService } from "../../server/results.ts";
 import { Store } from "../../server/store.ts";
 import { sdkScriptUrl } from "../../shared/sdk-release.ts";
 import { actor, Exchanges } from "./exchanges.ts";
-import { hostOrigin, platformOrigin, readArtifact } from "./handoff.ts";
+import {
+  hostOrigin,
+  platformOrigin as previousOrigin,
+  readArtifact,
+} from "./handoff.ts";
 
-test("测试 SDK 跨域启动、ready、宿主报价批准、三个视频目标导航与释放", {
+test("测试 SDK 跨域启动、ready、宿主报价批准、功能导航与释放", {
   timeout: 30000,
 }, async (t) => {
-  const sdk = await readArtifact("sdk", process.argv[2]);
+  const current = process.env.F072_SDK_IIFE;
+  const sdk = current
+    ? await readFile(current)
+    : await readArtifact("sdk", process.argv[2]);
+  // 正式包的 launch、embed 和所有外部资源均在浏览器内截获，禁止任何放行。
+  if (current)
+    assert.equal(
+      createHash("sha256").update(sdk).digest("hex"),
+      "223246235ebe91d1f6b070cb3aab739adedb4f959f7435351e32dc769f6a171c",
+    );
+  const platformOrigin = current ? "https://api.heixi.com" : previousOrigin;
   const merchantId = randomUUID();
   const targets = [
     "video:VIRAL_REPLICATION",
     "video:SHORT_DRAMA_COMMERCE",
     "video:DIGITAL_HUMAN",
+    ...(current ? ["video:COMMERCE_REPLACEMENT", "music_studio"] : []),
   ];
   const signature = "synthetic.browser.fixture";
   const bootstrap = `sb-${"t".repeat(43)}`;
@@ -334,6 +350,83 @@ test("测试 SDK 跨域启动、ready、宿主报价批准、三个视频目标�
         .click();
       await frame.getByText(target, { exact: true }).waitFor();
     }
+    if (current) {
+      for (const [name, target, code] of [
+        ["带货替换", targets[3], "COMMERCE_REPLACEMENT"],
+        ["配乐工作室", targets[4], "MUSIC_STUDIO"],
+      ]) {
+        await page
+          .locator("#sidebar-sdk")
+          .getByRole("link", { name, exact: true })
+          .click();
+        await frame.getByText(target, { exact: true }).waitFor();
+        const estimatedCredits = target === "music_studio" ? 0 : 26;
+        const item = {
+          ...quote,
+          quoteId: randomUUID(),
+          clientRequestId: randomUUID(),
+          feature: code,
+          estimatedCredits,
+          saleItems:
+            target === "music_studio"
+              ? [{ itemId: randomUUID(), credits: 0 }]
+              : [
+                  { itemId: randomUUID(), credits: 0 },
+                  { itemId: randomUUID(), credits: estimatedCredits },
+                ],
+        };
+        const path = `sdk/generation-quotes/${item.quoteId}`;
+        const confirmation =
+          target === "music_studio"
+            ? {
+                ...featureConfirmation,
+                featureCode: code,
+                quoteId: randomUUID(),
+              }
+            : undefined;
+        exchanges.expect("GET", path, () => item);
+        exchanges.expect(
+          "POST",
+          confirmation
+            ? `feature-operations/${confirmation.quoteId}/approve`
+            : `${path}/approve`,
+          ({ body }) => {
+            assert.equal(body.estimatedCredits, estimatedCredits);
+            if (confirmation) assert.equal(body.merchantQuoteId, item.quoteId);
+            else assert.equal(body.clientRequestId, item.clientRequestId);
+            return { approvalId: item.quoteId };
+          },
+        );
+        // 会员页是本地替身，只验证 SDK 发起审批，宿主不做 confirm。
+        const decisions = await child.evaluate(
+          async (request) => [
+            await window.bridge.requestGenerationApproval(request),
+            await window.bridge.requestGenerationApproval(request),
+          ],
+          {
+            ...item,
+            context: null,
+            outputCount: 1,
+            feature: target,
+            ...(confirmation && { featureConfirmation: confirmation }),
+          },
+        );
+        for (const decision of decisions)
+          assert.deepEqual(decision, { approvalId: item.quoteId });
+        assert.equal(
+          exchanges.seen.filter(
+            (path) =>
+              path ===
+              `POST ${confirmation ? `feature-operations/${confirmation.quoteId}/approve` : `sdk/generation-quotes/${item.quoteId}/approve`}`,
+          ).length,
+          1,
+        );
+        assert.equal(
+          store.sales.quote("demo-a", item.clientRequestId).estimatedCredits,
+          estimatedCredits,
+        );
+      }
+    }
     await page.getByRole("link", { name: "API 调试", exact: true }).click();
     await page.getByLabel("接口类别").selectOption("commerce");
     assert.equal(await page.locator("iframe").count(), 0);
@@ -462,6 +555,30 @@ test("测试 SDK 跨域启动、ready、宿主报价批准、三个视频目标�
       ),
     );
     assert.deepEqual(requests, ["launch", "embed"]);
+    if (current) {
+      for (const [name, target, route] of [
+        ["带货替换", targets[3], "/create/video/commerce-replacement"],
+        ["配乐工作室", targets[4], "/create/music-studio"],
+      ]) {
+        await page.goto(hostOrigin);
+        for (const direct of [false, true]) {
+          exchanges.expect("POST", "sdk/signature", () => ({
+            signature,
+            expiresAt: session.expiresAt,
+          }));
+          if (direct) await page.goto(hostOrigin + route);
+          else
+            await main
+              .locator(".sdk-section")
+              .getByRole("link", { name, exact: true })
+              .click();
+          await frame
+            .getByText(target, { exact: true })
+            .waitFor({ timeout: 6000 });
+          assert.equal(page.url(), hostOrigin + route);
+        }
+      }
+    }
     exchanges.done();
   } catch (error) {
     throw routeError ?? error;

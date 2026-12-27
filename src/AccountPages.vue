@@ -45,6 +45,27 @@ const merchantAccount = ref<MerchantAccount>(),
   accountLoading = ref(false),
   accountError = ref(""),
   accountUpdatedAt = ref("");
+const identity = ref(""),
+  identityLoading = ref(false),
+  identityError = ref("");
+async function readMerchantIdentity() {
+  if (identityLoading.value) return;
+  identityLoading.value = true;
+  identity.value = identityError.value = "";
+  try {
+    const data = await api<{ merchantId: string }>("/api/connection/identity", {
+      body: {},
+      userId: props.session.user.id,
+      signal: connectionLifetime.signal,
+    });
+    identity.value = data.merchantId;
+  } catch (cause) {
+    if (!connectionLifetime.signal.aborted)
+      identityError.value = message(cause);
+  } finally {
+    identityLoading.value = false;
+  }
+}
 async function readMerchantAccount() {
   if (accountLoading.value) return;
   accountLoading.value = true;
@@ -206,11 +227,16 @@ onBeforeUnmount(() => {
       </WorkbenchFile></div><p class="text-content" v-if="!selected.files.length">{{ textOf(selected) }}</p><details><summary>记录详情</summary><pre>{{ pretty(selected.payload) }}</pre></details></section></div></Teleport>
     </template>
     <template v-else>
-      <div class="page-heading"><div><h1>平台接入</h1><p>查看本平台与黑犀创作服务的连接配置。</p></div><button class="primary" :disabled="checking" @click="diagnose">{{ checking ? '正在检测…' : '检测接入' }}</button></div>
+      <div class="page-heading"><div><h1>平台接入</h1><p>查看本平台与黑犀创作服务的连接配置。</p></div><button class="primary" :disabled="checking||config.quoteOnly" @click="diagnose">{{ checking ? '正在检测…' : '检测接入' }}</button></div>
       <p v-if="connectionError" class="error" role="alert">{{ connectionError }}</p>
       <section class="surface" aria-label="商户账户" aria-live="polite" :aria-busy="accountLoading">
-        <div class="toolbar"><h2>商户算力与会员</h2><button :disabled="accountLoading || !config.apiReady || config.sdkMode === 'f065-local'" @click="readMerchantAccount">{{ accountLoading ? '正在查询…' : '查询商户账户' }}</button></div>
+        <div class="toolbar"><h2>商户算力与会员</h2><button :disabled="config.quoteOnly || accountLoading || !config.apiReady || config.sdkMode === 'f065-local'" @click="readMerchantAccount">{{ accountLoading ? '正在查询…' : '查询商户账户' }}</button></div>
         <p class="hint">查询当前商户的可用算力和会员状态。手动更新，生成时仍以平台的实时额度与权益检查为准。</p>
+        <div v-if="activeVersion==='0.6.0'" class="actions">
+          <button :disabled="identityLoading||!config.apiReady" @click="readMerchantIdentity">{{ identityLoading?'正在核对…':'核对商户编号' }}</button>
+          <span v-if="identity" role="status">商户编号 {{ identity }}</span>
+          <span v-if="identityError" class="error" role="alert">{{ identityError }}</span>
+        </div>
         <p v-if="accountError" class="error" role="alert">{{ accountError }}</p>
         <dl v-if="merchantAccount">
           <dt>商户可用算力</dt><dd>{{ merchantAccount.credit.toLocaleString() }}</dd>

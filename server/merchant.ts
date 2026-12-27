@@ -1,5 +1,6 @@
+import { audioExtension, audioFormats } from "../shared/studio.ts";
 import type { JsonObject, MerchantAccount } from "../shared/types.ts";
-import { AppError, object } from "./errors.ts";
+import { AppError, object, uuid } from "./errors.ts";
 import { type MerchantAuth, merchantHeaders } from "./merchant-auth.ts";
 
 export class MerchantClient {
@@ -65,6 +66,7 @@ export class MerchantClient {
       query?: JsonObject;
       file?: File;
       timeoutMs?: number;
+      expectedStatus?: number;
     } = {},
   ): Promise<unknown> {
     if (!path.startsWith("/open/") || /[?#\\]/.test(path))
@@ -96,7 +98,12 @@ export class MerchantClient {
       }
       url.searchParams.set("externalUserId", userId);
     }
-    return this.send(url, { headers, body, timeoutMs: options.timeoutMs });
+    return this.send(url, {
+      headers,
+      body,
+      timeoutMs: options.timeoutMs,
+      expectedStatus: options.expectedStatus,
+    });
   }
   // 电商视频工具在 query 绑定用户，包括 JSON 写入及无请求体的 POST。
   // 通用素材上传和 feature-operations 批准继续使用各自的原合同。
@@ -136,14 +143,88 @@ export class MerchantClient {
       media: media ? mediaFormat : undefined,
     });
   }
+  // 配乐写入也在 query 绑定身份。路径只从原操作编号生成。
+  async musicWrite(userId: string, payload: JsonObject, operationId?: string) {
+    if (this.auth.version !== "0.6.0" || "externalUserId" in payload)
+      throw new AppError(400, "配乐请求的版本或身份错误");
+    const path =
+      operationId === undefined
+        ? "quote"
+        : `operations/${uuid(operationId)}/confirm`;
+    const url = new URL(`/api/v1/open/music-studio/${path}`, this.apiOrigin);
+    url.searchParams.set("externalUserId", userId);
+    return this.send(url, {
+      headers: {
+        ...merchantHeaders(this.key, this.auth),
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+      expectedStatus: operationId === undefined ? 200 : 202,
+    });
+  }
+  async musicTrack(userId: string, id: string, position: number) {
+    if (
+      this.auth.version !== "0.6.0" ||
+      !Number.isInteger(position) ||
+      position < 1 ||
+      position > 16
+    )
+      throw new AppError(400, "无效的配乐协议或曲目编号");
+    const url = new URL(
+      `/api/v1/open/music-studio/${uuid(id)}/tracks/${position}`,
+      this.apiOrigin,
+    );
+    url.searchParams.set("externalUserId", userId);
+    const response = await this.send(url, {
+      headers: {
+        ...merchantHeaders(this.key, this.auth),
+        Accept: Object.keys(audioFormats).join(", "),
+      },
+      media: "audio",
+    });
+    if (!(response instanceof Response) || !response.body)
+      throw new AppError(502, "未取得音频");
+    const type =
+      response.headers
+        .get("content-type")
+        ?.split(";")[0]
+        .trim()
+        .toLowerCase() ?? "";
+    const extension = audioExtension(type);
+    const limit = 200 * 1024 * 1024;
+    if (
+      !extension ||
+      response.status !== 200 ||
+      Number(response.headers.get("content-length")) > limit
+    ) {
+      await response.body.cancel();
+      throw new AppError(502, "配乐音频类型或大小不符");
+    }
+    let bytes = 0;
+    const stream = response.body.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          bytes += chunk.length;
+          if (bytes > limit) throw new AppError(413, "曲目超过 200 MiB");
+          controller.enqueue(chunk);
+        },
+        flush() {
+          if (!bytes) throw new AppError(502, "曲目为空");
+        },
+      }),
+    );
+    return { type, extension, stream };
+  }
   private async send(
     url: URL,
     options: {
       headers?: Record<string, string>;
       body?: string | FormData;
       timeoutMs?: number;
+      expectedStatus?: number;
       method?: "GET" | "POST" | "PUT";
-      media?: "blob" | "stream";
+      media?: "blob" | "stream" | "audio";
     } = {},
   ): Promise<unknown> {
     const { body } = options;
@@ -169,6 +250,7 @@ export class MerchantClient {
       );
     }
     if (options.media && response.ok) {
+      if (options.media === "audio") return response;
       if (
         !/^(video\/mp4|application\/octet-stream)(;|$)/i.test(
           response.headers.get("content-type") ?? "",
@@ -223,6 +305,14 @@ export class MerchantClient {
           : undefined,
       );
     }
+    if (
+      options.expectedStatus !== undefined &&
+      response.status !== options.expectedStatus
+    )
+      throw new AppError(502, "平台响应状态与接口合同不符，请核对原请求", {
+        expected: options.expectedStatus,
+        received: response.status,
+      });
     return envelope.data;
   }
 }

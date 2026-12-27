@@ -385,7 +385,27 @@ export class SaleLedger {
          WHERE user_id=? AND quote_id=? AND status='PENDING' ORDER BY CASE kind WHEN 'SALE_DEBIT' THEN 0 ELSE 1 END,s.rowid`,
       )
       .all(userId, quoteId);
+    // 配乐按独立操作编号交付，原请求有操作快照时需同时核对售价事件归属。
+    const request = this.store.requestForUser(
+      userId,
+      String(quote.client_request_id),
+    );
+    const feature =
+      request?.operation === "sdkApproval" && request.body.featureConfirmation
+        ? object(request.body.featureConfirmation)
+        : undefined;
+    const musicId =
+      request?.operation === "musicQuote" && request.response
+        ? object(request.response).id
+        : feature?.featureCode === "MUSIC_STUDIO"
+          ? feature.quoteId
+          : undefined;
     for (const row of pending) {
+      if (
+        (musicId && row.operation_id !== musicId) ||
+        (request?.operation === "replacementQuote" && row.operation_id != null)
+      )
+        throw new AppError(409, "售价事件的操作编号与原请求不符");
       const frozen = this.store.db
         .prepare(
           "SELECT credits FROM sale_items WHERE item_id=? AND quote_id=?",

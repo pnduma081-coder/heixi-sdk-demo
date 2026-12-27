@@ -98,6 +98,7 @@ export type SessionState = {
   }>;
 };
 export type DemoConfig = {
+  quoteOnly?: boolean;
   sdkMode?: "f065-local";
   apiOrigin?: string;
   sdkScriptUrl?: string;

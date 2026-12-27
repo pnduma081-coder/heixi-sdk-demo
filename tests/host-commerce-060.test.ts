@@ -46,7 +46,7 @@ test("新版启动成套选择 SDK、文档和页面，旧版入口保持原目�
   const entries = menuFor(toolsFor("0.6.0"), "0.6.0");
   assert.deepEqual(
     entries.filter((e) => e.section === "电商视频").map((e) => e.title),
-    ["爆款复刻", "AI 数字人", "短剧带货"],
+    ["爆款复刻", "带货替换", "AI 数字人", "短剧带货"],
   );
   assert.equal(toolsFor("0.6.0").filter((t) => t.group === "video").length, 3);
   assert.equal(toolsFor("0.4.0").filter((t) => t.group === "video").length, 5);
@@ -54,6 +54,8 @@ test("新版启动成套选择 SDK、文档和页面，旧版入口保持原目�
   for (const id of [
     "creative_image",
     "video:VIRAL_REPLICATION",
+    "video:COMMERCE_REPLACEMENT",
+    "music_studio",
     "video:SHORT_DRAMA_COMMERCE",
     "video:DIGITAL_HUMAN",
   ]) {

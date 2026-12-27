@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+  defineAsyncComponent,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  watch,
+} from "vue";
 import { commerceActions } from "../shared/commerce.ts";
 import { examples } from "../shared/examples.ts";
 import type { OnlineSdkVersion } from "../shared/sdk-release.ts";
@@ -21,9 +27,14 @@ const props = defineProps<{
   ready: boolean;
   requests: RequestRecord[];
   version?: OnlineSdkVersion;
+  quoteOnly?: boolean;
 }>();
 const emit = defineEmits<{ refresh: [] }>();
-const category = ref<"base" | "commerce">(
+const MusicPage = defineAsyncComponent(() => import("./studio/MusicPage.vue"));
+const ReplacementPage = defineAsyncComponent(
+  () => import("./studio/ReplacementPage.vue"),
+);
+const category = ref<"base" | "commerce" | "replacement" | "music">(
   props.version === "0.6.0" ? "commerce" : "base",
 );
 const operation = ref<string>("models"),
@@ -240,8 +251,9 @@ onBeforeUnmount(() => {
 
 <template>
   <section>
-    <div v-if="version==='0.6.0'" class="toolbar"><label>接口类别 <select v-model="category" :disabled="busy"><option value="base">通用 API</option><option value="commerce">电商视频 API</option></select></label></div>
+    <div v-if="version==='0.6.0'" class="toolbar"><label>接口类别 <select v-model="category" :disabled="busy"><option value="base">通用 API</option><option value="commerce">电商视频 API</option><option value="replacement">带货替换 API</option><option value="music">配乐工作室 API</option></select></label></div>
     <CommerceApiPanel v-if="version==='0.6.0' && category==='commerce'" :user="user" :ready="ready" :requests="requests" @refresh="emit('refresh')" />
+    <component v-else-if="version==='0.6.0' && (category==='music'||category==='replacement')" :is="category==='music'?MusicPage:ReplacementPage" debug :quote-only="quoteOnly" :user="user" :ready="ready" :requests="requests" @refresh="emit('refresh')" />
     <template v-else>
     <p class="hint">由商户后端直接调用生成接口，实际消耗由黑犀商户账户结算。</p>
     <div class="toolbar">
@@ -265,7 +277,7 @@ onBeforeUnmount(() => {
     <p v-if="savingState === 'paused'" class="hint">保存状态自动检查已暂停，后台仍继续处理；可手动刷新最终状态。</p>
     <p v-if="pollPaused" class="hint">自动查询已暂停（达到 10 分钟或连续失败 3 次），可手动刷新或重新开始查询。</p>
     <h3>已保存的生成请求</h3>
-    <table><thead><tr><th>请求号</th><th>操作</th><th>提交状态</th><th></th></tr></thead><tbody><tr v-for="item in requests.filter(item => item.operation !== 'sdkApproval' && !commerceActions.some(a=>a.id===item.operation))" :key="item.id"><td>{{ item.id }}</td><td>{{ item.operation }}</td><td>{{ requestStatusLabel(item.status) }}</td><td><button :disabled="busy" @click="restore(item)">恢复原请求</button></td></tr></tbody></table>
+    <table><thead><tr><th>请求号</th><th>操作</th><th>提交状态</th><th></th></tr></thead><tbody><tr v-for="item in requests.filter(item => !['sdkApproval','musicQuote','replacementDirect','replacementQuote'].includes(item.operation) && !commerceActions.some(a=>a.id===item.operation))" :key="item.id"><td>{{ item.id }}</td><td>{{ item.operation }}</td><td>{{ requestStatusLabel(item.status) }}</td><td><button :disabled="busy" @click="restore(item)">恢复原请求</button></td></tr></tbody></table>
     </template>
   </section>
 </template>

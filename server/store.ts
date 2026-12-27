@@ -479,14 +479,36 @@ export class Store {
         response: row.response ? JSON.parse(String(row.response)) : null,
       })) as RequestRecord[];
   }
+  // 报价与受理共用原请求号。按原状态抢占提交，防止多个窗口重复批准。
+  transitionRequest(
+    userId: string,
+    id: string,
+    from: string,
+    to: string,
+    response?: unknown,
+  ) {
+    const result = this.db
+      .prepare(
+        "UPDATE requests SET status=?,response=COALESCE(?,response) WHERE user_id=? AND id=? AND status=?",
+      )
+      .run(
+        to,
+        response === undefined ? null : JSON.stringify(response),
+        userId,
+        id,
+        from,
+      );
+    if (!result.changes) throw new AppError(409, "原单状态已更新，请刷新原单");
+  }
   requestForUser(userId: string, id: string) {
     const row = this.db
       .prepare(
-        "SELECT operation,body,response FROM requests WHERE user_id=? AND id=?",
+        "SELECT operation,body,response,status FROM requests WHERE user_id=? AND id=?",
       )
       .get(userId, id);
     return (
       row && {
+        status: String(row.status),
         operation: String(row.operation),
         body: JSON.parse(String(row.body)) as JsonObject,
         response: row.response

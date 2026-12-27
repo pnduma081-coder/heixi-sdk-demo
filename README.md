@@ -17,11 +17,19 @@ Vue 3 + TypeScript + Vite + Node.js 内置 SQLite。这个项目演示商户自�
 | 功能 | 本地 API 测试路径 | SDK 创作页路径 |
 | --- | --- | --- |
 | 爆款复刻 | `/local-api/viral-replication` | `/create/video/viral-replication` |
+| 带货替换 | `/local-api/commerce-replacement` | `/create/video/commerce-replacement` |
 | 短剧带货 | `/local-api/short-drama` | `/create/video/short-drama-commerce` |
 | AI 数字人 | `/local-api/digital-human` | `/create/video/digital-human` |
+| 配乐工作室 | `/local-api/music-studio` | `/create/music-studio` |
 | 自由生图 | — | `/create/creative-image` |
 
-爆款复刻和短剧带货的 API 操作页提供参考视频或商品素材、剧本编辑和成片查询，通过当前商户后端调用 Open API。SDK 创作页使用平台内嵌组件，首页和可折叠侧栏分别列出两类页面。当前公开合同已按平台 1.22 提交 `8474179c0a758bea2157a5d9d27674ba03104bf4` 核对，SDK/API 协议版本仍为 0.6.0，详见 [1.22 接入对照](docs/release-1.22-alignment.md)。
+**0.6.0 新增带货替换和配乐工作室。** 运行 `pnpm dev:060` 后可在首页或侧栏选择对应入口。使用本机 HTTP 可操作 API 表单，SDK 嵌入需要已登记的 HTTPS 工作台。打开「API 调试」选择「带货替换 API」或「配乐工作室 API」可查看随表单更新的调用示例和最近一次响应。
+
+带货替换的模型目录按 0.6.0 OpenAPI 校验，兼容声明生成音频、参考音频或两者的模型，也保留未声明音频能力的模型。直接生成和报价提交的受理类型均为 `VIDEO_WORKFLOW`，功能为 `COMMERCE_REPLACEMENT`。素材分析费每单计入一次，目录 `analysisCredit` 缺省或为 0 时免费。配乐使用独立操作编号。实际可用性取决于平台部署、商户授权和定价。见[接入示例、独立回归及上线核对](docs/commerce-replacement-music-studio.md)。
+
+只核对当前商户和配乐价格时，运行 `node server/index.ts --sdk-060 --quote-only`。从「接入设置」核对商户编号后再查询。该模式暂停事件轮询，阻止批准、确认和提交。
+
+爆款复刻和短剧带货的 API 操作页提供参考视频或商品素材、剧本编辑和成片查询，通过当前商户后端调用 Open API。SDK 创作页使用平台内嵌组件，首页和可折叠侧栏分别列出两类页面。原有功能的公开合同已按平台 1.22 提交 `8474179c0a758bea2157a5d9d27674ba03104bf4` 核对，SDK/API 协议版本仍为 0.6.0，详见 [1.22 接入对照](docs/release-1.22-alignment.md)。
 
 **爆款复刻分两种流程。** `EXACT / direct-edit` 的 1:1 复刻沿用整片报价，可设置保留原声或替换口播。`SIMILAR / first-frame` 的新版爆款先免费解析成剧本，保存修改后取得制作报价，再批准并确认制作；剧本请求不传 `audio` 或 `requirements`，声音由确认稿和镜头生成。制作费读取报价中的规划、图片、视频分项，不用旧整片秒价推算。创作记录用 `creationId`，批准与确认用对应的 `operationId`；核对原单及其导出，导出 READY 且取得有效成片地址后才显示交付结果。步骤、免费副本和旧单恢复见 [OPS197 商户复刻对接](docs/OPS197-0.6.0-爆款复刻接入与交付.md)。
 
@@ -29,7 +37,7 @@ Vue 3 + TypeScript + Vite + Node.js 内置 SQLite。这个项目演示商户自�
 
 **短剧速度边界。** 商户 Open API 和 SDK 当前只开放常规 `standard`；成片请求省略 `speed` 即为常规，也可显式传 `standard`。会员端的 `fast` 极速不属于当前商户合同，不能把会员价格或供应商模型 ID 写入商户请求。短剧仍按独立剧本报价、稿件编辑、最新 `draftVersion` 成片报价的顺序接入。
 
-SDK 工作区的生成由嵌入页发起。收到功能报价后，宿主后端核对登录用户、平台冻结售价及分项，按原操作 ID、报价版本和输入摘要批准，将 approvalId 返回嵌入页。既有模特带货 `MODEL_SELLING`、商品替换 `PRODUCT_REPLACEMENT` 和鞋子上脚保留 Open API 调用；0.6.0 的 `PRODUCT_REPLACE` 页面为图生视频。
+SDK 工作区的生成由嵌入页发起。收到功能报价后，宿主后端核对登录用户、平台冻结售价及分项，按原操作 ID、报价版本和输入摘要批准，将 approvalId 返回嵌入页。0.6.0 的模特带货 `MODEL_SELLING`、商品替换 `PRODUCT_REPLACEMENT` 仅查历史。图生视频保留 `PRODUCT_REPLACE`，带货替换使用独立授权 `video:COMMERCE_REPLACEMENT`。0.4.0 示例保留原有行为。
 
 本机 HTTP 也可以打开 **API 调试 → 接口类别 → 电商视频 API**。选择功能并读取实时规格，上传素材后填写请求。复刻使用参考 MP4 和专用替换图 ID，新版爆款按免费解析、修改剧本、制作报价的顺序操作；短剧先取剧本报价，按返回的 draftId 读取、编辑稿件，再以最新 draftVersion 取成片报价；数字人可依次查音色、审核和授权人物图、生成配音及成片。报价显示平台售价，点击「批准并确认生成」并确认后才提交收费步骤。页面自动轮询已确认的原单；换页或网络中断后可从近期报价恢复并查询。正式环境的实际生成会产生商户费用。[SDK 合同](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/sdk.html) · [API 合同](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/api.html)
 
@@ -55,7 +63,7 @@ pnpm dev
 
 新版 400/403 和可选回调规则仅适用于显式 0.4.0 + 匹配 AK/SK 的 Open API。旧版 Open API 的参数/授权拒绝仍兼容 401/40100；iframe `sdk/client` 会话继续原清理行为，不能按宿主 JS 版本推断。详见[错误与版本文档](docs/online-sdk-integration.md#错误与版本文档)。
 
-通用设计、服装与视频任务 API 由商户后端直接调用，无需 SDK 初始化、功能报价批准或本地充值。实际消耗从商户账户扣除，查询结果中的 `credits.charged/refunded/net` 用于查看实际消费。0.6.0 电商视频工作流（复刻、短剧、数字人）使用各自的报价 → 宿主批准 → 原单确认流程；0 算力报价也要批准和确认。两类接口不可混用受理规则。
+通用设计、服装与视频任务 API 由商户后端直接调用，无需 SDK 初始化、功能报价批准或本地充值。实际消耗从商户账户扣除，查询结果中的 `credits.charged/refunded/net` 用于查看实际消费。带货替换还可选择报价、批准后再提交，同一单只能选一种方式。0.6.0 的配乐工作室和电商视频工作流（复刻、短剧、数字人）使用各自的报价 → 宿主批准 → 原单确认流程；0 算力报价也要批准和确认。两类接口不可混用受理规则。
 
 后台仅为有生成请求、SDK 使用或历史事件的用户同步 `/open/events`，不会查询从未使用过平台的用户。在同一事务中保存整页原始事件与接收游标，再处理结果；失败项持久保留并退避重试。关闭浏览器不会停止同步，重启后端后从已保存的位置继续。
 
@@ -190,7 +198,7 @@ F067 的 0.6.0 隔离验收运行 `pnpm test:f067`。该命令先回归 0.4.0，
 
 ### 当前接入范围
 
-本示例不实现终端用户钱包。新 SDK 请求仍须宿主批准，但默认只做权威报价、身份和幂等校验，售价事件仅记录。通用任务 API 直接生成，电商视频工作流 API 按报价、批准与确认受理，实际消耗由商户账户结算。
+本示例不实现终端用户钱包。新 SDK 请求仍须宿主批准，但默认只做权威报价、身份和幂等校验，售价事件仅记录。通用任务 API 可以直接生成，带货替换也可选择独立报价。配乐、复刻、短剧和数字人逐步报价、批准与确认，实际消耗由商户账户结算。
 
 SDK 协议要求 `credits` 展示字段，本示例传合法值 0 并设置 `showHeader:false`，不把历史演示余额当作真实商户余额。页面编辑工具与结果展示保留；余额/充值顶部栏可由接入商户按自己的业务启用。
 

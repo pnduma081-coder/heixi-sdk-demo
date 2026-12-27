@@ -1,6 +1,6 @@
 import type { ConnectionReport } from "../shared/types.ts";
 import { hostOrigin as defaultHostOrigin } from "./config.ts";
-import { AppError, object, string } from "./errors.ts";
+import { AppError, object, string, uuid } from "./errors.ts";
 import type { MerchantClient } from "./merchant.ts";
 import { merchantHeaders, validSecretKey } from "./merchant-auth.ts";
 
@@ -137,4 +137,61 @@ export async function sdkSignature(
       },
     );
   }
+}
+
+// 仅在用户主动核对身份时申请一次短时启动凭据，不兑换、不下发凭据。
+export async function merchantIdentity(
+  api: MerchantClient,
+  userId: string,
+  hostOrigin: string,
+) {
+  if (api.auth.version !== "0.6.0")
+    throw new AppError(400, "仅 0.6.0 支持核对商户编号");
+  requireSdkOrigin(hostOrigin);
+  try {
+    const data = object(
+      await api.request("/open/sdk/bootstrap", userId, {
+        body: { parentOrigin: hostOrigin },
+        expectedStatus: 200,
+        timeoutMs: 12000,
+      }),
+    );
+    return { merchantId: uuid(data.merchantId) };
+  } catch (error) {
+    const status = error instanceof AppError ? error.status : 502;
+    throw new AppError(
+      status,
+      status === 403
+        ? "当前身份或登记来源不允许启动 SDK"
+        : status === 401
+          ? "商户认证未通过"
+          : "无法从平台核实商户编号，请检查连接与登记来源",
+    );
+  }
+}
+
+// 本机核价时只允许查询目录、核对当前商户、发起配乐报价。其余请求一律不发送。
+export function quoteOnlyTransport(
+  origin: string,
+  transport: typeof fetch = fetch,
+): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    if (
+      url.origin !== origin ||
+      ![
+        "POST /api/v1/open/sdk/bootstrap",
+        "GET /api/v1/open/models",
+        "GET /api/v1/open/music-studio/options",
+        "POST /api/v1/open/music-studio/quote",
+      ].includes(`${method} ${url.pathname}`)
+    ) {
+      return Response.json(
+        { code: 40300, message: "当前工作台仅用于核对商户和报价" },
+        { status: 403 },
+      );
+    }
+    return transport(input, { ...init, redirect: "error" });
+  };
 }

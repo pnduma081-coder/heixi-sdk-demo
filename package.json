@@ -30,6 +30,7 @@
     "test:compat:040": "node --disable-warning=ExperimentalWarning --test tests/version-040.test.ts tests/review-040.test.ts tests/config.test.ts tests/sdk-loader.test.ts tests/sdk-current-contract.test.ts"
   },
   "dependencies": {
+    "ajv": "8.20.0",
     "vue": "3.5.38",
     "vue-router": "4.6.3"
   },
@@ -37,7 +38,6 @@
     "@biomejs/biome": "2.5.1",
     "@types/node": "24.13.2",
     "@vitejs/plugin-vue": "6.0.7",
-    "ajv": "8.20.0",
     "playwright-core": "1.58.2",
     "typescript": "5.9.3",
     "vite": "7.3.5",

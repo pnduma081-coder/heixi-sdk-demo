@@ -1,11 +1,13 @@
 import { commerceActions } from "../shared/commerce.ts";
 import { examples } from "../shared/examples.ts";
+import { studioFeature } from "../shared/studio.ts";
 import type { JsonObject, User } from "../shared/types.ts";
 import { commerceInput, confirmCommerce, frozenOperation } from "./commerce.ts";
 import { AppError, BusinessError, object, string, uuid } from "./errors.ts";
 import type { MerchantClient } from "./merchant.ts";
 import { saleQuote } from "./sale-ledger.ts";
 import type { Store } from "./store.ts";
+import { studioCall } from "./studio.ts";
 
 // 生成类使用带功能编码的批准入口；辅助操作（包括三个电商视频）使用操作编号。
 const generationFeatures = new Set([
@@ -55,16 +57,54 @@ export class Operations {
       this.api.auth.version !== "0.6.0"
     )
       throw new AppError(400, "功能报价需要 0.6.0 协议");
+    const modern = this.api.auth.version === "0.6.0";
+    if (
+      modern &&
+      input.externalUserId !== undefined &&
+      input.externalUserId !== user.externalUserId
+    )
+      throw new AppError(403, "报价不属于当前用户");
     const feature =
       input.featureConfirmation !== undefined
         ? featureApproval(input, user)
         : undefined;
-    const prior =
-      feature && this.store.requestForUser(user.id, clientRequestId);
-    const legacyRetry =
-      prior?.operation === "sdkApproval" &&
-      prior.body.quoteId === quoteId &&
-      !("featureConfirmation" in prior.body);
+    if (feature?.featureCode === "COMMERCE_REPLACEMENT")
+      throw new BusinessError("QUOTE_MISMATCH", "带货替换仅按视频整单批准");
+    const prior = modern
+      ? this.store.requestForUser(user.id, clientRequestId)
+      : undefined;
+    const same =
+      prior?.operation === "sdkApproval" && prior.body.quoteId === quoteId;
+    const legacyRetry = Boolean(
+      feature && same && !prior.body.featureConfirmation,
+    );
+    if (
+      same &&
+      prior.response &&
+      input.estimatedCredits !== undefined &&
+      !feature &&
+      this.store.sales.quote(user.id, clientRequestId)?.estimatedCredits !==
+        input.estimatedCredits
+    )
+      throw new BusinessError("QUOTE_MISMATCH", "与已批准的报价金额不符");
+    // 同一配乐报价只选一条批准路径。另一种回调只能复用已完成的批准。
+    const alternateMusic =
+      same &&
+      ((legacyRetry && feature?.featureCode === "MUSIC_STUDIO") ||
+        (!feature &&
+          prior.body.featureConfirmation &&
+          object(prior.body.featureConfirmation).featureCode ===
+            "MUSIC_STUDIO"));
+    if (alternateMusic && prior) {
+      const frozen = this.store.sales.quote(user.id, clientRequestId);
+      if (
+        !prior.response ||
+        frozen?.quoteId !== quoteId ||
+        frozen.estimatedCredits !== input.estimatedCredits
+      )
+        throw new BusinessError("QUOTE_MISMATCH", "请核对配乐原报价和批准状态");
+      return prior.response;
+    }
     const policy = this.store.sales.approvalPolicy(user.id, clientRequestId);
     return this.saved(
       user,
@@ -73,6 +113,13 @@ export class Operations {
       {
         quoteId,
         clientRequestId,
+        // 并发回调也须绑定同一售价。既有请求沿用已持久化的参数集合。
+        ...(modern &&
+          !feature &&
+          input.estimatedCredits !== undefined &&
+          (!prior || "estimatedCredits" in prior.body) && {
+            estimatedCredits: input.estimatedCredits,
+          }),
         ...(feature &&
           !legacyRetry && {
             featureConfirmation: feature,
@@ -93,9 +140,13 @@ export class Operations {
           quoteId,
         );
         if (
-          feature &&
-          (snapshot.feature !== feature.featureCode ||
-            quote.estimatedCredits !== input.estimatedCredits)
+          (feature && snapshot.feature !== feature.featureCode) ||
+          (feature && quote.estimatedCredits !== input.estimatedCredits) ||
+          (modern &&
+            studioFeature(snapshot.feature) &&
+            (quote.estimatedCredits !== input.estimatedCredits ||
+              Date.parse(quote.expiresAt) <= Date.now() ||
+              snapshot.submitted === true))
         )
           throw new BusinessError(
             "QUOTE_MISMATCH",
@@ -122,6 +173,8 @@ export class Operations {
                 },
               }),
             );
+            if (modern && studioFeature(snapshot.feature))
+              return { approvalId: uuid(result.approvalId) };
             if (feature && result.approvalId !== quoteId)
               throw new AppError(502, "平台批准编号与原报价不匹配");
             return feature ? { approvalId: quoteId } : result;
@@ -231,6 +284,16 @@ export class Operations {
     );
   }
   async call(user: User, operation: string, params: JsonObject) {
+    if (operation.startsWith("music") || operation.startsWith("replacement"))
+      return studioCall(this, user, operation, params);
+    if (operation === "video" && params.workflowType === "COMMERCE_REPLACEMENT")
+      return studioCall(this, user, "replacementDirect", params);
+    if (
+      this.api.auth.version !== "0.6.0" &&
+      (operation === "videoModels" || operation === "models") &&
+      studioFeature(params.capability)
+    )
+      throw new AppError(400, "带货替换需要 0.6.0 协议");
     const example = examples.find((item) => item.id === operation);
     if (!example) throw new AppError(400, "不支持的示例操作");
     const body = { ...params };
@@ -321,7 +384,7 @@ export class Operations {
     return quote;
   }
 
-  private saved(
+  saved(
     user: User,
     id: string,
     operation: string,

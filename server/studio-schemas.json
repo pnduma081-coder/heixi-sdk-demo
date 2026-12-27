@@ -1,0 +1,1696 @@
+{
+  "analysisCredit": {
+    "type": "integer",
+    "minimum": 0,
+    "maximum": 2147483647
+  },
+  "sha256": "4aff2bde6659565e0de8a2520425fed6b3e783709b1a6405cd8dce6ed5365e1a",
+  "video": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "existing": {
+        "type": "boolean"
+      },
+      "submission": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "clientRequestId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+          },
+          "context": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          },
+          "contextKey": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["VIDEO_WORKFLOW"]
+          },
+          "generationTiming": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["UNKNOWN", "IN_PROGRESS", "COMPLETE"]
+              },
+              "version": {
+                "type": "string",
+                "nullable": true
+              },
+              "acceptedAt": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "firstTerminalAt": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "durationMs": {
+                "type": "integer",
+                "minimum": 0,
+                "nullable": true
+              },
+              "outcome": {
+                "type": "string",
+                "nullable": true
+              },
+              "reason": {
+                "type": "string",
+                "nullable": true
+              }
+            },
+            "required": [
+              "status",
+              "version",
+              "acceptedAt",
+              "firstTerminalAt",
+              "durationMs",
+              "outcome",
+              "reason"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["ACCEPTED", "PREPARING", "HANDED_OFF", "FAILED"]
+          },
+          "stage": {
+            "type": "string"
+          },
+          "submissionNo": {
+            "type": "string"
+          },
+          "failure": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "failureStage": {
+                "type": "string"
+              }
+            },
+            "required": ["code", "message"]
+          },
+          "handoff": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "jobNo": {
+                "type": "string"
+              },
+              "generationId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "taskNos": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": ["taskNos"]
+          },
+          "presentation": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "clientRequestId",
+          "contextKey",
+          "createdAt",
+          "updatedAt",
+          "kind",
+          "status",
+          "stage",
+          "submissionNo"
+        ]
+      }
+    },
+    "required": ["existing", "submission"]
+  },
+  "quote": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "quoteId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "clientRequestId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+      },
+      "externalUserId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "estimatedCredits": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "saleItems": {
+        "type": "array",
+        "minItems": 1,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "itemId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "credits": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["itemId", "credits"]
+        }
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "context": {
+        "type": "object",
+        "additionalProperties": true,
+        "nullable": true
+      },
+      "feature": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "outputCount": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      },
+      "submitted": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "quoteId",
+      "clientRequestId",
+      "externalUserId",
+      "estimatedCredits",
+      "expiresAt",
+      "context",
+      "feature",
+      "outputCount",
+      "submitted"
+    ]
+  },
+  "material": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "assetId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "contentType": {
+        "type": "string"
+      },
+      "fileSize": {
+        "type": "string",
+        "pattern": "^[0-9]+$"
+      },
+      "url": {
+        "type": "string"
+      },
+      "contentSha256": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "objectVersion": {
+        "type": "string"
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "assetId",
+      "contentType",
+      "fileSize",
+      "url",
+      "contentSha256",
+      "objectVersion",
+      "expiresAt"
+    ]
+  },
+  "music": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "id": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "merchantQuoteId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "clientRequestId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "featureCode": {
+        "type": "string",
+        "enum": ["MUSIC_STUDIO"]
+      },
+      "quoteVersion": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "inputDigest": {
+        "type": "string",
+        "pattern": "^[a-f0-9]{64}$"
+      },
+      "credits": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "unit": {
+        "type": "string",
+        "enum": ["REQUEST"]
+      },
+      "quantity": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 1
+      },
+      "expiresAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "QUOTED",
+          "ACCEPTED",
+          "RUNNING",
+          "COMPLETED",
+          "FAILED",
+          "REFUND_PENDING",
+          "RECONCILIATION_REQUIRED"
+        ]
+      },
+      "charged": {
+        "type": "boolean"
+      },
+      "failureCode": {
+        "type": "string",
+        "nullable": true
+      },
+      "result": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          },
+          "delivered": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 16
+          }
+        },
+        "required": ["total", "delivered"],
+        "nullable": true
+      },
+      "refund": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["NONE", "PENDING", "COMPLETED", "RECONCILIATION_REQUIRED"]
+          },
+          "chargedCredits": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "refundedCredits": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": ["state", "chargedCredits", "refundedCredits"]
+      }
+    },
+    "required": [
+      "id",
+      "merchantQuoteId",
+      "clientRequestId",
+      "featureCode",
+      "quoteVersion",
+      "inputDigest",
+      "credits",
+      "unit",
+      "quantity",
+      "expiresAt",
+      "state",
+      "charged",
+      "failureCode",
+      "result",
+      "refund"
+    ]
+  },
+  "history": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "clientRequestId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "time": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "ACCEPTED",
+                "RUNNING",
+                "COMPLETED",
+                "FAILED",
+                "REFUND_PENDING",
+                "RECONCILIATION_REQUIRED"
+              ]
+            },
+            "input": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "enum": ["v6", "v6-mini"]
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "brief": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "genre": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "use": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "mood": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "tempo": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "drums": {
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "structure": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "negative": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "instruments": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "maxItems": 32
+                    },
+                    "sampleRate": {
+                      "type": "integer",
+                      "enum": [44100, 48000]
+                    },
+                    "bitrate": {
+                      "type": "integer",
+                      "enum": [128, 192, 256]
+                    },
+                    "seconds": {
+                      "type": "integer",
+                      "minimum": 10,
+                      "maximum": 360,
+                      "nullable": true
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": ["instrumental"]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "title",
+                    "brief",
+                    "genre",
+                    "use",
+                    "mood",
+                    "tempo",
+                    "drums",
+                    "structure",
+                    "negative",
+                    "instruments",
+                    "sampleRate",
+                    "bitrate",
+                    "seconds",
+                    "mode"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "enum": ["v6", "v6-mini"]
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "brief": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "genre": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "use": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "mood": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "tempo": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "drums": {
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "structure": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "negative": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "instruments": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "maxItems": 32
+                    },
+                    "sampleRate": {
+                      "type": "integer",
+                      "enum": [44100, 48000]
+                    },
+                    "bitrate": {
+                      "type": "integer",
+                      "enum": [128, 192, 256]
+                    },
+                    "seconds": {
+                      "type": "integer",
+                      "minimum": 10,
+                      "maximum": 360,
+                      "nullable": true
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": ["song"]
+                    },
+                    "voice": {
+                      "type": "string",
+                      "enum": ["auto", "m", "f"]
+                    },
+                    "lyrics": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 4000
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "title",
+                    "brief",
+                    "genre",
+                    "use",
+                    "mood",
+                    "tempo",
+                    "drums",
+                    "structure",
+                    "negative",
+                    "instruments",
+                    "sampleRate",
+                    "bitrate",
+                    "seconds",
+                    "mode",
+                    "voice",
+                    "lyrics"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "enum": ["v6", "v6-mini"]
+                    },
+                    "title": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "brief": {
+                      "type": "string",
+                      "maxLength": 2000
+                    },
+                    "genre": {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    "use": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "mood": {
+                      "type": "string",
+                      "maxLength": 80
+                    },
+                    "tempo": {
+                      "type": "string",
+                      "maxLength": 40
+                    },
+                    "drums": {
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "structure": {
+                      "type": "string",
+                      "maxLength": 100
+                    },
+                    "negative": {
+                      "type": "string",
+                      "maxLength": 300
+                    },
+                    "instruments": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "maxLength": 100
+                      },
+                      "maxItems": 32
+                    },
+                    "sampleRate": {
+                      "type": "integer",
+                      "enum": [44100, 48000]
+                    },
+                    "bitrate": {
+                      "type": "integer",
+                      "enum": [128, 192, 256]
+                    },
+                    "seconds": {
+                      "type": "integer",
+                      "nullable": true,
+                      "enum": [null]
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": ["song"]
+                    },
+                    "voice": {
+                      "type": "string",
+                      "enum": ["auto", "m", "f"]
+                    },
+                    "lyrics": {
+                      "type": "string",
+                      "nullable": true,
+                      "enum": [null]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "title",
+                    "brief",
+                    "genre",
+                    "use",
+                    "mood",
+                    "tempo",
+                    "drums",
+                    "structure",
+                    "negative",
+                    "instruments",
+                    "sampleRate",
+                    "bitrate",
+                    "seconds",
+                    "mode",
+                    "voice",
+                    "lyrics"
+                  ]
+                }
+              ]
+            },
+            "transferring": {
+              "type": "boolean"
+            },
+            "credits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "refunded": {
+              "type": "boolean"
+            },
+            "partial": {
+              "type": "boolean"
+            },
+            "expired": {
+              "type": "boolean"
+            },
+            "tracks": {
+              "type": "array",
+              "maxItems": 16,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "position": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 16
+                  },
+                  "format": {
+                    "type": "string",
+                    "enum": ["mp3", "m4a", "wav"]
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "expired": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["position", "format", "durationMs", "expired"]
+              }
+            }
+          },
+          "required": [
+            "id",
+            "clientRequestId",
+            "time",
+            "state",
+            "input",
+            "transferring",
+            "credits",
+            "refunded",
+            "partial",
+            "expired",
+            "tracks"
+          ]
+        }
+      },
+      "nextCursor": {
+        "type": "string",
+        "format": "uuid",
+        "nullable": true
+      }
+    },
+    "required": ["items", "nextCursor"]
+  },
+  "videoInput": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "clientRequestId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+      },
+      "workflowType": {
+        "type": "string",
+        "enum": [
+          "TEXT_TO_VIDEO",
+          "FIRST_FRAME_TO_VIDEO",
+          "PRODUCT_REPLACE",
+          "SHORT_DRAMA_COMMERCE",
+          "COMMERCE_REPLACEMENT"
+        ]
+      },
+      "prompt": {
+        "type": "string",
+        "maxLength": 25000
+      },
+      "modelId": {
+        "type": "string",
+        "pattern": "^(?:pm|mf)_[A-Za-z0-9_-]{24}$"
+      },
+      "parameterSchemaVersion": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,31}$"
+      },
+      "platform": {
+        "type": "string",
+        "enum": [
+          "TAOBAO",
+          "TMALL",
+          "JD",
+          "PINDUODUO",
+          "DOUYIN_SHOP",
+          "KUAISHOU_SHOP",
+          "WECHAT_CHANNELS_SHOP",
+          "AMAZON_A_PLUS",
+          "ALIBABA_1688",
+          "XIAOHONGSHU",
+          "TEMU",
+          "SHOPEE",
+          "LAZADA",
+          "TIKTOK_SHOP",
+          "ALIEXPRESS",
+          "ALIBABA_COM",
+          "OZON",
+          "EBAY",
+          "WALMART",
+          "ETSY",
+          "SHEIN",
+          "MERCADO_LIBRE",
+          "COUPANG",
+          "RAKUTEN",
+          "NAVER_SMART_STORE",
+          "ALLEGRO",
+          "CDISCOUNT",
+          "FNAC",
+          "NOON"
+        ]
+      },
+      "contentLanguage": {
+        "type": "string",
+        "enum": [
+          "NONE",
+          "zh-CN",
+          "zh-Hant",
+          "en",
+          "ru",
+          "ja",
+          "ko",
+          "ar",
+          "de",
+          "es",
+          "fr",
+          "th",
+          "ms",
+          "vi",
+          "hi",
+          "tr",
+          "nl",
+          "pl"
+        ]
+      },
+      "language": {
+        "type": "string",
+        "enum": ["zh-CN", "en-US"]
+      },
+      "ratio": {
+        "type": "string",
+        "pattern": "^(?:\\d{1,2}:\\d{1,2}|auto|adaptive)$"
+      },
+      "generateAudio": {
+        "type": "boolean",
+        "nullable": true
+      },
+      "resolution": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,31}$"
+      },
+      "duration": {
+        "type": "string",
+        "pattern": "^\\d{1,3}$"
+      },
+      "expectedMemberCredit": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "orientation": {
+        "type": "string",
+        "nullable": true,
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,31}$"
+      },
+      "referenceMode": {
+        "type": "string",
+        "enum": ["quan_neng", "edit"],
+        "nullable": true
+      },
+      "materials": {
+        "type": "array",
+        "maxItems": 70,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "role": {
+              "type": "string",
+              "enum": [
+                "REFERENCE_IMAGE",
+                "REFERENCE_AUDIO",
+                "REFERENCE_VIDEO",
+                "FIRST_FRAME",
+                "LAST_FRAME",
+                "MODEL",
+                "PRODUCT_1",
+                "PRODUCT_2",
+                "PRODUCT_3",
+                "PRODUCT_4",
+                "PRODUCT_5",
+                "PRODUCT_6",
+                "PRODUCT_7",
+                "PRODUCT_8",
+                "PRODUCT_9"
+              ]
+            },
+            "assetId": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            },
+            "catalogItemId": {
+              "type": "string",
+              "format": "uuid",
+              "nullable": true
+            },
+            "url": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          },
+          "required": ["role", "url"]
+        }
+      },
+      "context": {
+        "type": "object",
+        "nullable": true,
+        "additionalProperties": true
+      },
+      "externalUserId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      }
+    },
+    "required": [
+      "clientRequestId",
+      "workflowType",
+      "prompt",
+      "modelId",
+      "parameterSchemaVersion",
+      "platform",
+      "contentLanguage",
+      "language",
+      "ratio",
+      "resolution",
+      "duration",
+      "materials",
+      "externalUserId"
+    ]
+  },
+  "capabilities": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "durationCostMultiplier": {
+        "type": "boolean"
+      },
+      "durations": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "minImageUploads": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "orientations": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "ratios": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "resolutions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "requiresAvatarPreparation": {
+        "type": "boolean",
+        "enum": [true]
+      },
+      "supportsAvatarPreparation": {
+        "type": "boolean",
+        "enum": [true]
+      },
+      "supportsFirstFrame": {
+        "type": "boolean",
+        "enum": [true]
+      },
+      "supportsLastFrame": {
+        "type": "boolean"
+      },
+      "supportsReferenceVideo": {
+        "type": "boolean",
+        "enum": [true]
+      },
+      "supportsReferenceAudio": {
+        "type": "boolean",
+        "enum": [true]
+      },
+      "supportsAudio": {
+        "type": "boolean",
+        "enum": [true]
+      },
+      "maxInputAudios": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "maxInputVideos": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "referenceVideoMinSeconds": {
+        "type": "number",
+        "minimum": 0
+      },
+      "referenceVideoMaxSeconds": {
+        "type": "number",
+        "minimum": 0
+      },
+      "generationModes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "audioCapabilities": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "version": {
+            "type": "integer",
+            "enum": [1]
+          },
+          "generatedAudio": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "supported": {
+                "type": "boolean",
+                "enum": [true]
+              },
+              "defaultValue": {
+                "type": "boolean"
+              }
+            },
+            "required": ["supported"]
+          },
+          "referenceAudio": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "formats": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": ["mp3", "wav"]
+                }
+              },
+              "allowedModes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "text-to-video",
+                    "reference",
+                    "first-frame",
+                    "first-last",
+                    "edit",
+                    "extend"
+                  ]
+                }
+              },
+              "maxItems": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100
+              },
+              "minDurationSeconds": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 3600
+              },
+              "maxDurationSeconds": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 3600
+              },
+              "maxTotalDurationSeconds": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 3600
+              },
+              "combinedAudioVideoMaxDurationSeconds": {
+                "type": "number",
+                "minimum": 0.001,
+                "maximum": 7200
+              },
+              "maxFileBytes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 1073741824
+              },
+              "visualRequirement": {
+                "type": "string",
+                "enum": ["NONE", "IMAGE", "IMAGE_OR_VIDEO"]
+              },
+              "audioOnly": {
+                "type": "string",
+                "enum": ["SUPPORTED", "UNSUPPORTED", "UNCONFIRMED"]
+              }
+            },
+            "required": [
+              "formats",
+              "allowedModes",
+              "maxItems",
+              "minDurationSeconds",
+              "maxDurationSeconds",
+              "maxTotalDurationSeconds",
+              "maxFileBytes",
+              "visualRequirement",
+              "audioOnly"
+            ]
+          }
+        },
+        "required": ["version"],
+        "anyOf": [
+          {
+            "required": ["referenceAudio"],
+            "properties": {
+              "referenceAudio": {
+                "$ref": "#/properties/audioCapabilities/properties/referenceAudio"
+              }
+            }
+          },
+          {
+            "required": ["generatedAudio"],
+            "properties": {
+              "generatedAudio": {
+                "$ref": "#/properties/audioCapabilities/properties/generatedAudio"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "required": [
+      "durationCostMultiplier",
+      "durations",
+      "minImageUploads",
+      "orientations",
+      "ratios",
+      "resolutions"
+    ]
+  },
+  "generation": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "submissionNo": {
+        "type": "string"
+      },
+      "clientRequestId": {
+        "type": "string"
+      },
+      "context": {
+        "type": "object",
+        "additionalProperties": true,
+        "nullable": true
+      },
+      "kind": {
+        "type": "string",
+        "enum": [
+          "DESIGN_JOB",
+          "APPAREL_WORKFLOW",
+          "VIDEO_WORKFLOW",
+          "AIGC_CANVAS"
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "ACCEPTED",
+          "PREPARING",
+          "QUEUED",
+          "RUNNING",
+          "REFUND_PENDING",
+          "MANUAL_REVIEW",
+          "SUCCEEDED",
+          "PARTIAL",
+          "FAILED"
+        ]
+      },
+      "terminal": {
+        "type": "boolean"
+      },
+      "failure": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "failureCode": {
+            "type": "string"
+          },
+          "failureStage": {
+            "type": "string"
+          }
+        },
+        "required": ["code", "message"],
+        "nullable": true
+      },
+      "submission": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": ["ACCEPTED", "PREPARING", "HANDED_OFF", "FAILED"]
+          },
+          "stage": {
+            "type": "string"
+          }
+        },
+        "required": ["status", "stage"]
+      },
+      "jobNo": {
+        "type": "string",
+        "nullable": true
+      },
+      "generationId": {
+        "type": "string",
+        "format": "uuid",
+        "nullable": true
+      },
+      "credits": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "charged": {
+            "type": "integer"
+          },
+          "refunded": {
+            "type": "integer"
+          },
+          "net": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "NONE",
+              "CHARGED",
+              "REFUND_PENDING",
+              "REFUNDED",
+              "PARTIAL_REFUND",
+              "MANUAL_REVIEW"
+            ]
+          }
+        },
+        "required": ["charged", "refunded", "net", "status"]
+      },
+      "tasks": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "taskNo": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string",
+              "enum": ["UNLINKED", "PLANNING", "OUTPUT"]
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "ACCEPTED",
+                "PREPARING",
+                "QUEUED",
+                "RUNNING",
+                "REFUND_PENDING",
+                "MANUAL_REVIEW",
+                "SUCCEEDED",
+                "PARTIAL",
+                "FAILED"
+              ]
+            },
+            "terminal": {
+              "type": "boolean"
+            },
+            "credits": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "charged": {
+                  "type": "integer"
+                },
+                "refunded": {
+                  "type": "integer"
+                },
+                "net": {
+                  "type": "integer"
+                }
+              },
+              "required": []
+            },
+            "refundDisposition": {
+              "type": "string",
+              "nullable": true
+            },
+            "failure": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "failureCode": {
+                  "type": "string"
+                },
+                "failureStage": {
+                  "type": "string"
+                }
+              },
+              "required": ["code", "message"],
+              "nullable": true
+            },
+            "text": {
+              "type": "string",
+              "nullable": true
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "assetId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "fileAssetId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "nullable": true
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": ["IMAGE", "VIDEO"]
+                  },
+                  "available": {
+                    "type": "boolean"
+                  },
+                  "url": {
+                    "type": "string",
+                    "nullable": true
+                  },
+                  "mediaExpiresAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true
+                  },
+                  "urlExpiresAt": {
+                    "type": "string",
+                    "nullable": true,
+                    "enum": [null]
+                  }
+                },
+                "required": [
+                  "assetId",
+                  "fileAssetId",
+                  "type",
+                  "available",
+                  "url",
+                  "mediaExpiresAt",
+                  "urlExpiresAt"
+                ]
+              }
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "finishedAt": {
+              "type": "string",
+              "format": "date-time",
+              "nullable": true
+            },
+            "sale": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "quoteId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "clientRequestId": {
+                  "type": "string"
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "itemId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "credits": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": ["itemId", "credits"]
+                  }
+                }
+              },
+              "required": ["quoteId", "clientRequestId", "items"]
+            }
+          },
+          "required": [
+            "taskNo",
+            "role",
+            "status",
+            "terminal",
+            "credits",
+            "refundDisposition",
+            "failure",
+            "text",
+            "results",
+            "createdAt",
+            "updatedAt",
+            "finishedAt"
+          ]
+        }
+      },
+      "createdAt": {
+        "type": "string",
+        "format": "date-time"
+      },
+      "updatedAt": {
+        "type": "string",
+        "format": "date-time"
+      }
+    },
+    "required": [
+      "submissionNo",
+      "clientRequestId",
+      "context",
+      "kind",
+      "status",
+      "terminal",
+      "failure",
+      "submission",
+      "jobNo",
+      "generationId",
+      "credits",
+      "tasks",
+      "createdAt",
+      "updatedAt"
+    ]
+  },
+  "recoverable": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "submissionNo": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "clientRequestId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+            },
+            "context": {
+              "type": "object",
+              "nullable": true,
+              "additionalProperties": true
+            },
+            "contextKey": {
+              "type": "string"
+            },
+            "createdAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "updatedAt": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "DESIGN_JOB",
+                "APPAREL_WORKFLOW",
+                "VIDEO_WORKFLOW",
+                "AIGC_CANVAS"
+              ]
+            },
+            "stage": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": ["ACCEPTED", "PREPARING", "HANDED_OFF", "FAILED"]
+            },
+            "failure": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                },
+                "failureStage": {
+                  "type": "string"
+                }
+              },
+              "required": ["code", "message"]
+            },
+            "handoff": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "generationId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "jobNo": {
+                  "type": "string"
+                },
+                "taskNos": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": ["taskNos"]
+            },
+            "presentation": {
+              "type": "object",
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "submissionNo",
+            "clientRequestId",
+            "contextKey",
+            "createdAt",
+            "updatedAt",
+            "kind",
+            "stage",
+            "status"
+          ]
+        }
+      }
+    },
+    "required": ["items"]
+  },
+  "options": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "available": {
+        "type": "boolean"
+      },
+      "prices": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "unit": {
+            "type": "string",
+            "enum": ["REQUEST"]
+          },
+          "pricingMode": {
+            "type": "string",
+            "enum": ["PARAMETERIZED"]
+          },
+          "parameterCode": {
+            "type": "string",
+            "enum": ["version"]
+          },
+          "parameterStageCode": {
+            "type": "string",
+            "enum": ["COMPOSE"]
+          },
+          "variants": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "parameterValue": {
+                  "type": "string",
+                  "enum": ["v6", "v6-mini"]
+                },
+                "memberUnitCredit": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "nullable": true
+                }
+              },
+              "required": ["parameterValue", "memberUnitCredit"]
+            }
+          }
+        },
+        "required": [
+          "unit",
+          "pricingMode",
+          "parameterCode",
+          "parameterStageCode",
+          "variants"
+        ],
+        "nullable": true
+      }
+    },
+    "required": ["available", "prices"]
+  },
+  "approval": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "approvalId": {
+        "type": "string",
+        "format": "uuid"
+      }
+    },
+    "required": ["approvalId"]
+  }
+}

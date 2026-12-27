@@ -226,6 +226,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     await videoGroup.waitFor();
     assert.deepEqual(await videoGroup.getByRole("link").allTextContents(), [
       "爆款复刻",
+      "带货替换",
       "AI 数字人",
       "短剧带货",
     ]);

@@ -5,6 +5,9 @@ const paths: Record<string, string> = {
   layout: "M5 3h14v18H5z M5 9h14 M10 9v12",
   layers: "M12 3L2 8l10 5 10-5-10-5z M3 12l9 5 9-5 M3 16l9 5 9-5",
   video: "M3 5h12v14H3z M15 10l6-4v12l-6-4 M7 9l4 3-4 3z",
+  music:
+    "M9 17V5l12-3v13 M9 9l12-3 M9 17a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0 M21 15a3.5 3 0 1 1-7 0 3.5 3 0 1 1 7 0",
+  replacement: "M3 13V6h16m-4-4 4 4-4 4 M21 11v7H5m4-4-4 4 4 4",
   replica: "M8 8h13v12H8z M4 16H3V4h13v1 M12 11l5 3-5 3z",
   drama: "M3 8h18v12H3z M3 8l-1-4 18-3 1 4z M7 3l3 3 M13 2l3 3 M9 12l5 3-5 3z",
   voice:

@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { httpsHostOrigin as hostOrigin } from "../server/config.ts";
-import { checkConnection, sdkSignature } from "../server/connection.ts";
+import {
+  checkConnection,
+  merchantIdentity,
+  quoteOnlyTransport,
+  sdkSignature,
+} from "../server/connection.ts";
 import { AppError } from "../server/errors.ts";
 import { MerchantClient } from "../server/merchant.ts";
 
@@ -227,4 +232,62 @@ test("successful SDK startup and non-auth failures do not run extra probes", asy
       );
     assert.equal(calls, 1);
   }
+});
+
+test("仅核价模式通过官方启动接口核对商户编号，绝不返回启动凭据或转发确认请求", async () => {
+  const merchantId = "12345678-0000-4000-8000-000000000001";
+  const requests: string[] = [];
+  const transport = quoteOnlyTransport(origin, async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    assert.equal(init?.redirect, "error");
+    if (path.endsWith("/bootstrap"))
+      assert.deepEqual(JSON.parse(String(init.body)), {
+        externalUserId: userId,
+        parentOrigin: hostOrigin,
+      });
+    return Response.json({
+      code: 0,
+      data: {
+        merchantId,
+        bootstrapToken: "never-expose",
+        expiresAt: new Date().toISOString(),
+      },
+    });
+  });
+  const client = new MerchantClient(origin, key, transport, {
+    version: "0.6.0",
+    accessKey: `ak-${"a".repeat(32)}`,
+  });
+  assert.deepEqual(await merchantIdentity(client, userId, hostOrigin), {
+    merchantId,
+  });
+  await assert.rejects(
+    merchantIdentity(client, userId, "http://127.0.0.1:3443"),
+    { status: 400 },
+  );
+  for (const path of [
+    "video-workflows",
+    "sdk/signature",
+    "generation-quotes",
+    "generation-quotes/q/submit",
+    "sdk/generation-quotes/q/approve",
+    "feature-operations/q/approve",
+    "music-studio/operations/q/confirm",
+  ]) {
+    await assert.rejects(
+      client.request(`/open/${path}`, userId, { body: {} }),
+      { status: 403 },
+    );
+  }
+  assert.equal(requests.length, 1);
+  await client.request("/open/models", userId);
+  await client.request("/open/music-studio/options", userId);
+  await client.musicWrite(userId, { input: {} });
+  assert.equal(requests.length, 4);
+  client.auth.version = "0.4.0";
+  await assert.rejects(merchantIdentity(client, userId, hostOrigin), {
+    status: 400,
+  });
+  assert.equal(requests.length, 4);
 });

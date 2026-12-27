@@ -1,5 +1,6 @@
 import { approvalRejectionMessage } from "../shared/approval.ts";
 import type { OnlineSdkVersion } from "../shared/sdk-release.ts";
+import { studioFeature } from "../shared/studio.ts";
 import { ApiError, api } from "./api.ts";
 import type { GenerationDecision } from "./sdk.ts";
 
@@ -15,7 +16,8 @@ export async function approveGeneration(
         quoteId: request.quoteId,
         clientRequestId: request.clientRequestId,
         ...(version === "0.6.0" &&
-          request.featureConfirmation !== undefined && {
+          (request.featureConfirmation !== undefined ||
+            studioFeature(request.feature)) && {
             featureConfirmation: request.featureConfirmation,
             estimatedCredits: request.estimatedCredits,
             externalUserId: request.externalUserId,

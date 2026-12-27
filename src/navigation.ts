@@ -23,10 +23,12 @@ const legacyOnly = new Set<string>([
 const newPages = [
   ["creative_image", "创意生图"],
   ["video:VIRAL_REPLICATION", "爆款复刻"],
+  ["video:COMMERCE_REPLACEMENT", "带货替换"],
+  ["music_studio", "配乐工作室"],
   ["video:SHORT_DRAMA_COMMERCE", "短剧带货"],
   ["video:DIGITAL_HUMAN", "AI 数字人"],
 ] as const;
-// 新会员端为三个电商视频分别分配页面；创意视频页面只承载三种通用视频方式。
+// 这里的三个工具使用独立的电商接口。带货替换单独分组，仍走普通视频。
 const commerceTargets: Readonly<Record<string, CommerceTool | undefined>> = {
   "video:VIRAL_REPLICATION": "viral-replication",
   "video:SHORT_DRAMA_COMMERCE": "short-drama",
@@ -53,11 +55,14 @@ function tool(
     title,
     onlyVersion,
     path: `/create/${page.replace(":", "/").toLowerCase().replaceAll("_", "-")}`,
-    group: page.startsWith("apparel:")
-      ? "apparel"
-      : page.startsWith("video:")
-        ? "video"
-        : page,
+    group:
+      page === "video:COMMERCE_REPLACEMENT"
+        ? "commerce-replacement"
+        : page.startsWith("apparel:")
+          ? "apparel"
+          : page.startsWith("video:")
+            ? "video"
+            : page,
   };
 }
 export const routeTools = [
@@ -119,6 +124,12 @@ const modernMenu = [
     section: "电商视频",
   },
   {
+    group: "commerce-replacement",
+    title: "带货替换",
+    icon: "replacement",
+    section: "电商视频",
+  },
+  {
     group: "digital-human",
     title: commerceTools["digital-human"],
     icon: "voice",
@@ -130,6 +141,7 @@ const modernMenu = [
     icon: "drama",
     section: "电商视频",
   },
+  { group: "music_studio", title: "配乐工作室", icon: "music", section: "" },
   { group: "aigc", title: "灵感广场", icon: "canvas", section: "" },
   { group: "translation", title: "图文翻译", icon: "translate", section: "" },
 ];
@@ -155,6 +167,12 @@ export const localApiPages = [
     icon: "replica",
   },
   {
+    tool: "commerce-replacement",
+    title: "带货替换",
+    path: "/local-api/commerce-replacement",
+    icon: "replacement",
+  },
+  {
     tool: "short-drama",
     title: "短剧带货",
     path: "/local-api/short-drama",
@@ -165,6 +183,12 @@ export const localApiPages = [
     title: "AI 数字人",
     path: "/local-api/digital-human",
     icon: "voice",
+  },
+  {
+    tool: "music-studio",
+    title: "配乐工作室",
+    path: "/local-api/music-studio",
+    icon: "music",
   },
 ] as const;
 export const accountPages = [

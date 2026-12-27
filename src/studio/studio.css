@@ -1,0 +1,139 @@
+.studio {
+  max-width: 1240px;
+  overflow-wrap: anywhere;
+}
+.studio .api-test-layout {
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 18px;
+}
+.studio fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.studio .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.studio .wide {
+  grid-column: 1 / -1;
+}
+.studio label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+}
+.studio label :is(input, select, textarea) {
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  font-weight: 400;
+}
+.studio textarea {
+  min-height: 78px;
+  height: 90px;
+  resize: vertical;
+}
+.studio .actions {
+  margin-top: 14px;
+}
+.studio .hint {
+  line-height: 1.65;
+  margin: 8px 0;
+  color: #646777;
+}
+.studio .error {
+  white-space: pre-wrap;
+}
+.studio .stack {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.studio .entry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.studio .entry span {
+  flex: 1;
+  min-width: 120px;
+}
+.studio .entry small {
+  display: block;
+  color: #646777;
+  line-height: 1.6;
+}
+.studio .entry button {
+  padding: 6px 10px;
+}
+.studio .price {
+  color: var(--accent);
+  font-size: 17px;
+}
+.studio video,
+.studio audio {
+  width: 100%;
+  max-height: 390px;
+  display: block;
+  border-radius: 10px;
+  margin: 12px 0;
+}
+.studio details {
+  margin-top: 12px;
+}
+.studio summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.studio .response {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 330px;
+  overflow: auto;
+}
+@media (max-width: 980px) {
+  .studio .api-test-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  .studio .surface {
+    padding: 16px;
+  }
+  .studio .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.studio .check {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.studio .check input {
+  width: auto;
+}
+.studio .api-test-options {
+  margin-top: 14px;
+}
+.studio .stack > section:first-child {
+  scroll-margin-top: 12px;
+}
+.studio .entry input[type="file"]::file-selector-button {
+  border: 0;
+  background: #eeebfc;
+  color: #5143b5;
+  border-radius: 5px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.studio .api-test-layout + .surface {
+  margin-top: 20px;
+}

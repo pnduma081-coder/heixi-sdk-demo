@@ -14,15 +14,25 @@ function workbenchFetch(path: string, init: RequestInit) {
     redirect: "error",
   });
 }
-export async function fetchWorkbenchFile(path: string, signal: AbortSignal) {
+export async function fetchWorkbenchFile(
+  path: string,
+  signal: AbortSignal,
+  userId?: string,
+) {
   if (
     !/^\/files\/[a-f0-9]{64}$/.test(path) &&
+    !/^\/api\/music-tracks\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/(?:[1-9]|1[0-6])$/i.test(
+      path,
+    ) &&
     !/^\/api\/commerce\/media\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(
       path,
     )
   )
     throw new Error("文件路径无效");
-  const response = await workbenchFetch(path, { signal });
+  const response = await workbenchFetch(path, {
+    signal,
+    headers: userId ? { "X-Demo-User": userId } : undefined,
+  });
   if (!response.ok) throw new Error(`文件读取失败（HTTP ${response.status}）`);
   return response;
 }

@@ -2,7 +2,11 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import type { Config } from "./config.ts";
-import { checkConnection, sdkSignature } from "./connection.ts";
+import {
+  checkConnection,
+  merchantIdentity,
+  sdkSignature,
+} from "./connection.ts";
 import { AppError, BusinessError, object, string, uuid } from "./errors.ts";
 import { sendFile } from "./file-response.ts";
 import type { MerchantClient } from "./merchant.ts";
@@ -438,6 +442,28 @@ export function createHandler(
             throw new AppError(400, "受理号格式错误");
           json(res, { result: store.resultForSubmission(user.id, no) || null });
         } else if (
+          path.startsWith("/api/music-tracks/") &&
+          api.auth.version === "0.6.0"
+        ) {
+          const match =
+            /^\/api\/music-tracks\/([a-f0-9-]+)\/([1-9]|1[0-6])$/i.exec(path);
+          if (!match) throw new AppError(400, "曲目地址无效");
+          const [, id, position] = match;
+          const audio = await api.musicTrack(
+            user.externalUserId,
+            uuid(id),
+            Number(position),
+          );
+          res.writeHead(200, {
+            "Content-Type": audio.type,
+            "Content-Disposition": `inline; filename="music-${id}-${position}.${audio.extension}"`,
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+          });
+          await audio.stream
+            .pipeTo(Writable.toWeb(res))
+            .catch(() => res.destroy());
+        } else if (
           path.startsWith("/api/commerce/media/") &&
           api.auth.version === "0.6.0"
         ) {
@@ -467,6 +493,12 @@ export function createHandler(
         return true;
       }
       if (req.method !== "POST") throw new AppError(405, "请求方法不支持");
+      if (
+        config.public.quoteOnly &&
+        path !== "/api/call" &&
+        path !== "/api/connection/identity"
+      )
+        throw new AppError(403, "核价模式禁止此操作");
       const videoUpload = path === "/api/materials/video";
       const replicaImage = path === "/api/materials/replica-image";
       if (
@@ -533,6 +565,10 @@ export function createHandler(
       } else if (path === "/api/events/sync" || path === "/api/events/retry") {
         if (path === "/api/events/retry") results.inbox.retry(user.id);
         json(res, await results.syncEvents(user));
+      } else if (path === "/api/connection/identity") {
+        if (Object.keys(body).length || expectedUser !== user.id)
+          throw new AppError(400, "仅允许核对当前工作台身份");
+        json(res, await merchantIdentity(api, user.externalUserId, hostOrigin));
       } else if (path === "/api/connection/check") {
         json(
           res,
@@ -586,6 +622,13 @@ export function createHandler(
           results.onActivity?.(user.id);
         }
       } else if (path === "/api/call") {
+        if (
+          config.public.quoteOnly &&
+          !["musicOptions", "musicQuote", "replacementModels"].includes(
+            String(body.operation),
+          )
+        )
+          throw new AppError(403, "核价模式仅开放授权目录与配乐报价");
         try {
           json(
             res,
@@ -597,7 +640,20 @@ export function createHandler(
           );
         } finally {
           if (
-            ["design", "apparel", "video"].includes(String(body.operation)) &&
+            body.operation === "musicConfirm" &&
+            api.auth.version === "0.6.0"
+          ) {
+            results.syncState.watch(user.id);
+            results.onActivity?.(user.id);
+          }
+          if (
+            [
+              "design",
+              "apparel",
+              "video",
+              "replacementDirect",
+              "replacementSubmit",
+            ].includes(String(body.operation)) &&
             results.syncState.active(user.id)
           )
             results.onActivity?.(user.id);

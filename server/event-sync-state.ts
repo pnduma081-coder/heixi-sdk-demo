@@ -42,7 +42,7 @@ export class EventSyncState {
     return Boolean(
       this.store.db
         .prepare(`SELECT 1 FROM requests r WHERE r.user_id=?
-          AND r.operation IN ('design','video','apparel','sdkApproval') AND r.created_at>=?
+          AND r.operation IN ('design','video','replacementDirect','replacementQuote','apparel','sdkApproval') AND r.created_at>=?
           AND (r.status IN ('ACCEPTED','APPROVED') OR (r.status IN ('PENDING','UNCONFIRMED') AND r.created_at>=?))
           AND NOT EXISTS(SELECT 1 FROM event_sync_completed c WHERE c.user_id=r.user_id AND c.request_id=r.id)
           AND NOT EXISTS(SELECT 1 FROM results s WHERE s.user_id=r.user_id AND json_extract(s.payload,'$.clientRequestId')=r.id)

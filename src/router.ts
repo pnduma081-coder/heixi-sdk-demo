@@ -13,6 +13,8 @@ import SdkPanel from "./SdkPanel.vue";
 import WorkspaceHome from "./WorkspaceHome.vue";
 
 const localComponents = {
+  "commerce-replacement": () => import("./studio/ReplacementPage.vue"),
+  "music-studio": () => import("./studio/MusicPage.vue"),
   "viral-replication": () => import("./replica/ReplicaApiPage.vue"),
   "short-drama": () => import("./drama/DramaApiPage.vue"),
   "digital-human": () => import("./CommerceApiPanel.vue"),

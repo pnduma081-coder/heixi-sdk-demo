@@ -20,6 +20,8 @@ const sections = computed(() => [
 ]);
 const descriptions: Record<string, string> = {
   "viral-replication": "用参考视频和替换图复刻整片",
+  "commerce-replacement": "替换原片中的人物、商品或两者",
+  "music-studio": "创作人声歌曲或纯音乐，逐首试听",
   "short-drama": "编写商品剧本，再生成带货视频",
   "digital-human": "使用授权形象与配音合成口播视频",
 };
