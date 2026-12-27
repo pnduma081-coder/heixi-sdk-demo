@@ -2,7 +2,7 @@
 
 Vue 3 + TypeScript + Vite + Node.js 内置 SQLite。这个项目演示商户自己的菜单、用户、事件记录和结果管理，创作页面由黑犀 SDK 装载。
 
-本次正式示例源码适配 **SDK/API 0.6.0**，入口为 `release-0.6.0` 分支或 `v0.6.0` 标签，`main` 跟踪最新正式源码，`development` 用于后续开发。更新内容、验证与旧版边界见 [0.6.0 源码发布说明](docs/releases/0.6.0.md)。
+本示例适配 **SDK/API 0.6.0**。带货替换、配乐工作室和视频模型目录修复已收录在 [`v0.6.0-r2` 源码修订版](docs/releases/0.6.0-r2.md)，可从 `release-0.6.0` 分支获取。`main` 跟踪最新正式源码，`development` 用于后续开发。[`v0.6.0` 初版](docs/releases/0.6.0.md)保留原始快照。
 
 旧版源码标签 **v0.4.0** 适配 **SDK/API 0.4.0**（[发布说明](https://github.com/pnduma081-coder/heixi-sdk-demo/releases/tag/v0.4.0)）。旧版0.4.0源码继续使用 `release-0.4.0` 分支或 `v0.4.0` 标签。API 地址为 `https://api.heixi.com`。线上 0.4.0 资源已重新发布并核对；本示例已完成独立自动回归、SDK/API 各一次真实主图生成，以及 API 文生视频和服装背景替换各一次验收，详细范围见发布记录。接入方仍需按自己的商户配置与授权验收。 旧版请使用 `release-0.3.0`。分支、验收与回退见[开发与发布记录](docs/development-release.md)。默认使用正式线上 SDK/API；F065 仅为[独立本地验收入口](docs/f065-local-host.md)，不由 `pnpm dev` 启用，也不需要构建、导入或启动相邻项目。
 
