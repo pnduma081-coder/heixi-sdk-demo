@@ -2,9 +2,9 @@
 
 Vue 3 + TypeScript + Vite + Node.js 内置 SQLite。这个项目演示商户自己的菜单、用户、事件记录和结果管理，创作页面由黑犀 SDK 装载。
 
-本示例适配 **SDK/API 0.6.0**。带货替换、配乐工作室和视频模型目录修复已收录在 [`v0.6.0-r2` 源码修订版](docs/releases/0.6.0-r2.md)，可从 `release-0.6.0` 分支获取。`main` 跟踪最新正式源码，`development` 用于后续开发。[`v0.6.0` 初版](docs/releases/0.6.0.md)保留原始快照。
+本示例适配 **SDK/API 0.6.0**。复刻分阶段审批、同款逐句编辑和四项创作指南已收录在 [`v0.6.0-r3` 第三版](docs/releases/0.6.0-r3.md)，可从 `release-0.6.0` 分支获取。`main` 跟踪最新正式源码，`development` 用于后续开发。[`v0.6.0` 初版](docs/releases/0.6.0.md)保留原始快照。
 
-**本分支对齐平台 1.26.2 候选。** SDK 仍用 0.6.0。新版复刻流程需要平台开通对应接口。下方操作按候选页面编写，正式源码和线上文档沿用各自已发布的版本。示例默认连接正式平台，实际批准和确认可能扣费。只想了解步骤时可先看「新手指南」和[操作说明](docs/OPS197-0.6.0-爆款复刻接入与交付.md)。
+**适配平台 1.26.2。** SDK 仍用 0.6.0。复刻需开通对应的商户权限。示例默认连接正式平台，实际批准和确认可能扣费。只想了解步骤时可先看「新手指南」和[操作说明](docs/OPS197-0.6.0-爆款复刻接入与交付.md)。
 
 旧版源码标签 **v0.4.0** 适配 **SDK/API 0.4.0**（[发布说明](https://github.com/pnduma081-coder/heixi-sdk-demo/releases/tag/v0.4.0)）。旧版0.4.0源码继续使用 `release-0.4.0` 分支或 `v0.4.0` 标签。API 地址为 `https://api.heixi.com`。线上 0.4.0 资源已重新发布并核对；本示例已完成独立自动回归、SDK/API 各一次真实主图生成，以及 API 文生视频和服装背景替换各一次验收，详细范围见发布记录。接入方仍需按自己的商户配置与授权验收。 旧版请使用 `release-0.3.0`。分支、验收与回退见[开发与发布记录](docs/development-release.md)。默认使用正式线上 SDK/API；F065 仅为[独立本地验收入口](docs/f065-local-host.md)，不由 `pnpm dev` 启用，也不需要构建、导入或启动相邻项目。
 
@@ -205,7 +205,7 @@ node tests/ui-server.ts --verify --https
 
 F067 的 0.6.0 隔离验收运行 `pnpm test:f067`。该命令先回归 0.4.0，再用主仓交付的测试 SDK、修复后的 OpenAPI 和抖掌柜原页面验证跨域握手、报价、生成与扣退。单独运行 `pnpm test:local-api-pages` 可复测本仓库两张移植页面，覆盖取消及确认报价、结构化剧本修改和最终 MP4。浏览器使用本机 Chrome，平台及供应商使用替身。制品位置和详细结果见[商户验收回执](docs/F067-SDK-060-商户验收回执.md)。
 
-本分支按[候选文件与浏览器验证步骤](docs/commerce-replacement-music-studio.md#隔离验证与上线核对)验收。正式 0.6.0 的 [SDK 指南](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/sdk.html)和 [API 参考](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/api.html)以已分发版本为准。维护旧接入请查 0.4.0 [SDK 指南](https://cdn.heixi.com/online/merchant-sdk/docs/0.4.0/sdk.html)和 [API 参考](https://cdn.heixi.com/online/merchant-sdk/docs/0.4.0/api.html)。
+本分支按[制品与浏览器验证步骤](docs/commerce-replacement-music-studio.md#隔离验证与上线核对)验收。正式 0.6.0 的 [SDK 指南](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/sdk.html)和 [API 参考](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/api.html)以已分发版本为准。维护旧接入请查 0.4.0 [SDK 指南](https://cdn.heixi.com/online/merchant-sdk/docs/0.4.0/sdk.html)和 [API 参考](https://cdn.heixi.com/online/merchant-sdk/docs/0.4.0/api.html)。
 
 
 ### 当前接入范围
