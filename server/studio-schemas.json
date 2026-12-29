@@ -4,7 +4,7 @@
     "minimum": 0,
     "maximum": 2147483647
   },
-  "sha256": "4aff2bde6659565e0de8a2520425fed6b3e783709b1a6405cd8dce6ed5365e1a",
+  "sha256": "b0613b557981e6ccdfc01a9b9db642a31be1d1f3200ca57da03607d91b88cabd",
   "video": {
     "type": "object",
     "additionalProperties": false,

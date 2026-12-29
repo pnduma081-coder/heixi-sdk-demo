@@ -16,7 +16,10 @@ import {
   settledDramaFailure,
 } from "../src/drama/drama-data.ts";
 import { deliveredUrl, statusText } from "../src/replica/replica-media.ts";
-import { replicaRecords } from "../src/replica/replica-records.ts";
+import {
+  productionForAnalysis,
+  replicaRecords,
+} from "../src/replica/replica-records.ts";
 
 const input = {
   id: randomUUID(),
@@ -401,5 +404,191 @@ test("创作历史不交付过期媒体；短剧退款待核对不显示已退�
       refund: { state: "PENDING" },
     }),
     false,
+  );
+});
+
+test("分析和同款新旧报价均在解析终态停下，不自动申请制作、查导出或重复计费", async (t) => {
+  const flow = createCommerceWorkflow(
+    "viral-replication",
+    "demo-a",
+    new AbortController().signal,
+  );
+  const a = {
+    ...input,
+    charged: true,
+    credits: 0,
+    state: "COMPLETED",
+    exactStage: "ANALYSIS",
+  };
+  const script = {
+    ...input,
+    charged: true,
+    credits: 0,
+    state: "COMPLETED",
+    scriptReview: true,
+  };
+  const path = "viral-replication:GET:operations/{id}";
+  fixture(t, [
+    [path, a],
+    [path, script],
+    [path, script],
+    [path, { ...a, exactStage: "PRODUCTION" }],
+    [path, { ...script, scriptReview: false }],
+  ]);
+  assert.deepEqual(await flow.follow({ ...input, path: "analyses/quote" }), a);
+  for (const key of ["v2/scripts/quote", "v2/creations/{id}/scripts/quote"]) {
+    assert.deepEqual(await flow.follow({ ...input, path: key }), script);
+  }
+  await assert.rejects(
+    flow.follow({ ...input, path: "analyses/quote" }),
+    /分析状态/,
+  );
+  await assert.rejects(
+    flow.follow({ ...input, path: "v2/scripts/quote" }),
+    /解析状态/,
+  );
+});
+
+test("回到分析时保留同一笔制作请求，已全退的轮次不能重新确认", () => {
+  const order = (
+    id: string,
+    day: number,
+    receipt: string | null,
+    source = "A",
+  ) => ({
+    operation: "viral-replication:POST:analyses/{id}/videos/quote",
+    id,
+    body: { id: source, clientRequestId: id },
+    response: receipt ? { id: receipt } : null,
+    createdAt: new Date(Date.UTC(2026, 11, day)).toISOString(),
+    status: "QUOTED",
+  });
+  const refunded = order("1", 1, "B");
+  const next = order("2", 2, null);
+  const other = order("3", 3, "D", "X");
+  assert.equal(productionForAnalysis([other], "A"), undefined);
+  assert.equal(productionForAnalysis([other, refunded], "A"), refunded);
+  assert.equal(productionForAnalysis([refunded, other], "A", "B"), undefined);
+  assert.equal(productionForAnalysis([refunded, other, next], "A", "B"), next);
+  assert.equal(productionForAnalysis([next, other, refunded], "A"), next);
+});
+
+test("商户制作请求只引用原分析和新请求号，拒绝错单、漏项和错价", async () => {
+  const { verifyReplicaStage } = await import("../server/commerce.ts");
+  const resolve = (path: string) => {
+    const action = commerceActions.find(
+      (a) =>
+        a.tool === "viral-replication" &&
+        a.path === path &&
+        a.method === "POST",
+    );
+    assert(action);
+    return action;
+  };
+  const analysis = resolve("analyses/quote"),
+    production = resolve("analyses/{id}/videos/quote");
+  const params = { id: randomUUID(), clientRequestId: randomUUID() };
+  const item = (stageCode: string, quantity: number, unitCredits: number) => ({
+    stageCode,
+    quantity,
+    unitCredits,
+    credits: quantity * unitCredits,
+  });
+  const items = [
+    item("RENDER", 0, 8),
+    item("REFERENCE_VIDEO_INPUT", 3, 1),
+    item("REPLICATE_VIDEO", 4, 1),
+  ];
+  const b = {
+    ...input,
+    exactStage: "PRODUCTION",
+    analysisOperationId: params.id,
+    pricingBreakdown: { items, totalCredits: 7 },
+  };
+  assert.deepEqual(commerceInput(production, params), {
+    path: `analyses/${params.id}/videos/quote`,
+    body: { clientRequestId: params.clientRequestId },
+  });
+  assert.doesNotThrow(() => verifyReplicaStage(production, params, b));
+  for (const wrong of [
+    { ...b, analysisOperationId: randomUUID() },
+    { ...b, id: params.id },
+    { ...b, exactStage: "ANALYSIS" },
+    { ...b, credits: 6 },
+    {
+      ...b,
+      pricingBreakdown: {
+        items: [...items.slice(1), items[1]],
+        totalCredits: 7,
+      },
+    },
+    {
+      ...b,
+      pricingBreakdown: {
+        items: [...items.slice(0, 2), { ...items[2], unitCredits: 2 }],
+        totalCredits: 7,
+      },
+    },
+    { ...b, pricingBreakdown: { items: items.slice(0, 2), totalCredits: 7 } },
+  ])
+    assert.throws(
+      () => verifyReplicaStage(production, params, wrong),
+      /分析|明细/,
+    );
+  assert.throws(() => verifyReplicaStage(analysis, {}, b), /阶段/);
+  assert.throws(
+    () => commerceInput(production, { ...params, resolution: "720p" }),
+    /原分析/,
+  );
+  assert.throws(
+    () =>
+      commerceInput(analysis, {
+        ...analysis.params,
+        audio: { replaceSpeech: true, scriptLines: [] },
+      }),
+    /整稿/,
+  );
+  const timed = resolve("v2/scripts/quote");
+  assert.throws(
+    () => commerceInput(timed, { ...timed.params, audio: {} }),
+    /独立口播/,
+  );
+  const repeat = resolve("v2/creations/{id}/scripts/quote");
+  assert.throws(
+    () => commerceInput(repeat, { ...params, revision: 0 }),
+    /创作版本/,
+  );
+  assert.deepEqual(commerceInput(repeat, { ...params, revision: 4 }), {
+    path: `v2/creations/${params.id}/scripts/quote`,
+    body: { clientRequestId: params.clientRequestId, revision: 4 },
+  });
+});
+
+test("持续查证、制作重试和待确认分析的提示不冒充成片", async () => {
+  const operation = {
+    ...input,
+    state: "RECONCILIATION_REQUIRED",
+    charged: true,
+    verificationPending: true,
+  };
+  const read = createReplicaReader(input, async () => operation);
+  const row = await read();
+  assert.equal(replicaTrackingComplete(row), false);
+  assert.match(statusText(row), /核实原单/);
+  assert.match(
+    statusText({ recovery: { retrying: true, segment: 2 } }),
+    /第 2 段/,
+  );
+  assert.equal(
+    statusText({ state: "COMPLETED", exactStage: "ANALYSIS" }),
+    "待确认制作",
+  );
+  assert.equal(
+    statusText({
+      state: "COMPLETED",
+      exactStage: "ANALYSIS",
+      retryProductionId: "r",
+    }),
+    "可重新报价",
   );
 });

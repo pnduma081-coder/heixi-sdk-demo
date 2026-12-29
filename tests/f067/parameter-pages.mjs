@@ -243,7 +243,7 @@ test("商户参数对齐：三风格/时长/自填稿恢复，1:1字幕位置/�
   await radio("subtitlePosition", "TOP").click();
   await main.locator("#rpRun").click();
   const quoteDialog = main.getByRole("dialog", {
-    name: "确认成片报价",
+    name: "确认分析报价",
     exact: true,
   });
   await quoteDialog.waitFor();
@@ -269,25 +269,71 @@ test("商户参数对齐：三风格/时长/自填稿恢复，1:1字幕位置/�
   exact = platform.operations.at(-1);
   assert(!("position" in exact.input.subtitles));
   await quoteDialog
-    .getByRole("button", { name: "批准并确认生成", exact: true })
+    .getByRole("button", { name: "批准并确认分析", exact: true })
     .click();
-  await main
-    .locator("#rpStatus")
-    .getByText(/分离人声/)
-    .waitFor();
+  await main.locator("#rpProduction").waitFor();
+  assert.equal(exact.exactStage, "ANALYSIS");
+  assert(!platform.operations.some((q) => q.exactStage === "PRODUCTION"));
   await main.locator("#rpHistory").click();
   const history = main.getByRole("dialog", { name: "作品记录", exact: true });
   await history
     .locator(`[data-record-id="${exact.id}"]`)
-    .getByRole("button", { name: "查询原单", exact: true })
+    .getByRole("button", { name: "继续制作", exact: true })
     .click();
-  await main
-    .locator('input[name="subtitlePosition"][value="LOWER_THIRD"]:checked')
-    .waitFor();
+  await main.getByText("字幕位置 · 偏下", { exact: true }).waitFor();
+  assert.equal(await main.locator("#rpScript").count(), 0);
+  assert.equal(await main.locator("#rpProduction").isVisible(), true);
   assert(
-    await main
-      .locator('input[name="subtitlePosition"][value="LOWER_THIRD"]')
-      .isChecked(),
+    platform.calls.some(
+      ([verb, path]) => verb === "GET" && path.endsWith(`${exact.id}/inputs`),
+    ),
   );
   assert(!("position" in exact.input.subtitles));
+
+  // 同一条分析只在制作全退并由用户主动选择后再报价，原制作编号不会替代分析编号。
+  await main.locator("#rpProduction").click();
+  const order = main.getByRole("dialog", { name: "确认制作报价" });
+  await order.getByRole("button", { name: "批准并确认制作" }).click();
+  await main
+    .locator("#rpStatus")
+    .getByText(/正在导出成片|分离人声/)
+    .waitFor();
+  const produced = platform.operations.at(-1);
+  assert.equal(produced.analysisOperationId, exact.id);
+  assert(produced.charged && produced.approved);
+  const count = platform.operations.length;
+  produced.refund = { state: "PENDING" };
+  await page.reload();
+  await main.locator("#rpHistory").click();
+  const prior = history.locator(`[data-record-id="${produced.id}"]`);
+  await prior.getByText(/退款处理中/).waitFor();
+  assert.equal(
+    await history.locator(`[data-record-id="${exact.id}"]`).count(),
+    0,
+  );
+  assert.equal(
+    await history.getByRole("button", { name: "复用分析重做" }).count(),
+    0,
+  );
+  produced.refund = { state: "COMPLETED", refundedCredits: produced.credits };
+  produced.refundCompleted = true;
+  produced.retryProductionId = produced.id;
+  exact.retryProductionId = produced.id;
+  await history.getByRole("button", { name: "刷新记录" }).click();
+  await prior.getByText("已退款", { exact: false }).waitFor();
+  if (evidence)
+    await page.screenshot({ path: resolve(evidence, "refund-history.png") });
+  await prior.getByRole("button", { name: "复用分析重做" }).click();
+  const requote = main.getByRole("button", { name: "重新获取制作报价" });
+  await requote.waitFor();
+  assert.equal(platform.operations.length, count);
+  await requote.click();
+  await order.waitFor();
+  const retry = platform.operations.at(-1);
+  assert.equal(platform.operations.length, count + 1);
+  assert.equal(retry.analysisOperationId, exact.id);
+  assert.notEqual(retry.id, produced.id);
+  assert.notEqual(retry.clientRequestId, produced.clientRequestId);
+  await order.getByRole("button", { name: "取消", exact: true }).click();
+  assert(!retry.charged && !retry.approved);
 });

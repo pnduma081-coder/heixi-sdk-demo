@@ -32,6 +32,7 @@ function setSpeaker(shot: Shot, event: Event) {
         <label>角色 {{ index+1 }} 外观<textarea v-model="character.appearance" class="ui-control ui-control--textarea" maxlength="80" /></label>
       </div>
     </details>
+    <small>逐镜核对“谁说话、谁回答”。在画面中写明接话人的反应，检查上一镜结尾和下一镜开头的服装、动作能否接上。</small>
     <details v-for="(shot, index) in script.shots" :key="index" :open="index===0">
       <summary>镜头 {{ index+1 }} · {{ shot.start }}–{{ shot.end }} 秒 · {{ shot.beat }}</summary>
       <label>分镜 {{ index+1 }} 画面<textarea v-model="shot.visual" class="ui-control ui-control--textarea" maxlength="200" /></label>

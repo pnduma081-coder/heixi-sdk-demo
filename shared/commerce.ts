@@ -60,27 +60,64 @@ function quote(
     confirmPath: `${operationPath}/confirm`,
   };
 }
+export const exactAnalysisPath = "analyses/quote";
+export const exactProductionPath = "analyses/{id}/videos/quote";
+export const timedScriptPath = "v2/scripts/quote";
+export const timedRegeneratePath = "v2/creations/{id}/scripts/quote";
+export const draftVideoPath = "drafts/{id}/videos/quote";
+export function isReplicaScriptQuote(path: string) {
+  return (
+    path === "scripts/quote" ||
+    path === timedScriptPath ||
+    path === "creations/{id}/scripts/quote" ||
+    path === timedRegeneratePath
+  );
+}
+export function isReplicaVideoQuote(path: string) {
+  return (
+    path === "quote" || path === exactProductionPath || path === draftVideoPath
+  );
+}
+const exactExample = {
+  mode: "EXACT",
+  recipe: "direct-edit",
+  sourceAssetId: "",
+  replacements: [
+    {
+      kind: "PRODUCT",
+      imageAssetId: "",
+      from: "原片中的商品",
+      to: "目标商品",
+    },
+  ],
+  requirements: "",
+  resolution: "720p",
+  audio: { replaceSpeech: false },
+  subtitles: { removeOriginal: true, generateNew: false },
+  aspectRatio: "9:16",
+};
+const similarExample = {
+  mode: "SIMILAR",
+  recipe: "first-frame",
+  sourceAssetId: "",
+  replacements: [
+    {
+      kind: "PRODUCT",
+      imageAssetId: "",
+      from: "原片中的商品",
+      to: "目标商品",
+    },
+  ],
+  resolution: "720p",
+  aspectRatio: "9:16",
+  subtitles: { removeOriginal: true, generateNew: false },
+};
 // 只有这里列出的工具入口能由调试页面访问。批准及确认不作为可编辑的任意请求。
 export const commerceActions = [
   action(replica, "GET", "options", "查询可用模式与单价"),
-  quote(replica, "quote", "1:1 整片报价（兼容旧单）", {
-    mode: "EXACT",
-    recipe: "direct-edit",
-    sourceAssetId: "",
-    replacements: [
-      {
-        kind: "PRODUCT",
-        imageAssetId: "",
-        from: "原片中的商品",
-        to: "目标商品",
-      },
-    ],
-    requirements: "",
-    resolution: "720p",
-    audio: { replaceSpeech: false },
-    subtitles: { removeOriginal: true, generateNew: false },
-    aspectRatio: "9:16",
-  }),
+  quote(replica, exactAnalysisPath, "1:1 · 分析原片报价", exactExample),
+  quote(replica, exactProductionPath, "1:1 · 按分析编号获取制作报价", {}),
+  quote(replica, "quote", "1:1 整片报价（旧直连）", exactExample),
   action(replica, "GET", "voices", "查询1:1配音音色"),
   action(replica, "POST", "source-speech", "识别1:1原片口播", {
     sourceAssetId: "",
@@ -91,21 +128,13 @@ export const commerceActions = [
   }),
   action(replica, "GET", "script/{id}", "查询口播改写原单"),
   action(replica, "GET", "{id}/inputs", "读取已受理原单素材与字幕位置"),
-  quote(replica, "scripts/quote", "爆款剧本报价", {
-    mode: "SIMILAR",
-    recipe: "first-frame",
-    sourceAssetId: "",
-    replacements: [
-      {
-        kind: "PRODUCT",
-        imageAssetId: "",
-        from: "原片中的商品",
-        to: "目标商品",
-      },
-    ],
-    resolution: "720p",
-    aspectRatio: "9:16",
-    subtitles: { removeOriginal: true, generateNew: false },
+  quote(replica, timedScriptPath, "同款 · 逐句剧本报价", similarExample),
+  quote(replica, timedRegeneratePath, "同款 · 在原创作重新生成逐句剧本", {
+    revision: 1,
+  }),
+  quote(replica, "scripts/quote", "同款剧本报价（整镜）", similarExample),
+  quote(replica, "creations/{id}/scripts/quote", "重新生成同款剧本（整镜）", {
+    revision: 1,
   }),
   action(replica, "GET", "drafts/{id}", "读取爆款剧本稿"),
   action(replica, "PUT", "drafts/{id}", "保存爆款剧本", {
@@ -113,7 +142,7 @@ export const commerceActions = [
     digest: "",
     script: { narration: "", shots: [] },
   }),
-  quote(replica, "drafts/{id}/videos/quote", "爆款成片报价", {
+  quote(replica, draftVideoPath, "爆款成片报价", {
     version: 1,
     digest: "",
   }),

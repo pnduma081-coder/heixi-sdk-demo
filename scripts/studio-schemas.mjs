@@ -16,7 +16,7 @@ const bytes = await readFile(path);
 const sha256 = createHash("sha256").update(bytes).digest("hex");
 assert.equal(
   sha256,
-  "4aff2bde6659565e0de8a2520425fed6b3e783709b1a6405cd8dce6ed5365e1a",
+  "b0613b557981e6ccdfc01a9b9db642a31be1d1f3200ca57da03607d91b88cabd",
 );
 const spec = JSON.parse(bytes);
 assert.equal(spec.info.version, "0.6.0");

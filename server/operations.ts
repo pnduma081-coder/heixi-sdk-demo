@@ -2,7 +2,12 @@ import { commerceActions } from "../shared/commerce.ts";
 import { examples } from "../shared/examples.ts";
 import { studioFeature } from "../shared/studio.ts";
 import type { JsonObject, User } from "../shared/types.ts";
-import { commerceInput, confirmCommerce, frozenOperation } from "./commerce.ts";
+import {
+  commerceInput,
+  confirmCommerce,
+  frozenOperation,
+  verifyReplicaStage,
+} from "./commerce.ts";
 import { AppError, BusinessError, object, string, uuid } from "./errors.ts";
 import type { MerchantClient } from "./merchant.ts";
 import { saleQuote } from "./sale-ledger.ts";
@@ -225,6 +230,7 @@ export class Operations {
             "QUOTE_MISMATCH",
             "平台返回的原单与当前报价不符",
           );
+        verifyReplicaStage(action, record.body, current);
         return current;
       }
       // 同一商户用户的同一份冻结报价可以从多个标签页恢复。
@@ -246,6 +252,7 @@ export class Operations {
         action,
         params,
         record.response,
+        record.body,
       ).finally(() => this.pending.delete(key));
       this.pending.set(key, confirmation);
       return confirmation;
@@ -278,6 +285,7 @@ export class Operations {
         send(async () => {
           const q = await write();
           frozenOperation(q, requestId);
+          verifyReplicaStage(action, params, q);
           return q;
         }),
       "QUOTED",

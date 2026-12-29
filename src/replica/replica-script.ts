@@ -1,5 +1,6 @@
 import type { JsonObject } from "../../shared/types.ts";
 import { asObject } from "../api-test.ts";
+import { parseTurns } from "./replica-script-text.ts";
 
 export type ReplicaScript = {
   narration: string;
@@ -21,6 +22,9 @@ export type ReplicaDraft = {
   script: ReplicaScript;
   duration: number;
   sourceOperationId: string;
+  creationId?: string;
+  creationRevision?: number;
+  timedDialogueShotIds?: string[];
   submittedOperationId: string | null;
   modelAudio: boolean;
   replaceSpeech: boolean;
@@ -62,8 +66,32 @@ export function parseReplicaDraft(value: unknown): ReplicaDraft {
     throw new Error("平台未返回有效的原声设置，请重新读取原稿。");
   const parsedScript = structuredClone(script) as ReplicaScript;
   const sceneCuts = parseSceneCuts(row.sceneCuts, parsedScript);
+  const timed = row.timedDialogueShotIds;
+  if (
+    timed !== undefined &&
+    (!Array.isArray(timed) ||
+      new Set(timed).size !== timed.length ||
+      timed.some(
+        (id) =>
+          typeof id !== "string" ||
+          !parsedScript.shots.some((shot) => shot.id === id),
+      ) ||
+      (timed.length > 0 && row.modelAudio !== true))
+  )
+    throw new Error("逐句镜头与当前稿件不一致，请重新读取原稿。");
+  for (const shot of parsedScript.shots)
+    if (timed?.includes(shot.id)) parseTurns(shot.dialogue ?? "");
   return {
     id: row.id,
+    ...(timed !== undefined ? { timedDialogueShotIds: timed } : {}),
+    ...(typeof row.creationId === "string" &&
+    Number.isSafeInteger(row.creationRevision) &&
+    Number(row.creationRevision) > 0
+      ? {
+          creationId: row.creationId,
+          creationRevision: Number(row.creationRevision),
+        }
+      : {}),
     version: Number(row.version),
     digest: row.digest,
     status: row.status as ReplicaDraft["status"],
@@ -103,6 +131,7 @@ export function replicaPriceItems(value: unknown) {
   const labels: Record<string, string> = {
     PLANNING: "剧本",
     RENDER: "图片",
+    REFERENCE_VIDEO_INPUT: "参考视频输入",
     REPLICATE_VIDEO: "视频",
   };
   return Array.isArray(prices.items)
@@ -117,7 +146,23 @@ export function replicaPriceItems(value: unknown) {
             row.credits >= 0,
         )
         .map((row) => ({
-          label: labels[String(row.stageCode)],
+          label:
+            row.stageCode === "REPLICATE_VIDEO" &&
+            prices.referenceSeconds !== undefined
+              ? "含参考视频输出"
+              : labels[String(row.stageCode)],
+          quantity: Number.isSafeInteger(row.quantity)
+            ? Number(row.quantity)
+            : undefined,
+          unit:
+            row.stageCode === "RENDER"
+              ? "张"
+              : row.stageCode === "PLANNING"
+                ? "次"
+                : "秒",
+          rate: Number.isSafeInteger(row.unitCredits)
+            ? Number(row.unitCredits)
+            : undefined,
           credits: Number(row.credits),
         }))
     : [];

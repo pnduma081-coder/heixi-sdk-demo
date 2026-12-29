@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import type { CommerceAction } from "../shared/commerce.ts";
+import {
+  type CommerceAction,
+  exactAnalysisPath,
+  exactProductionPath,
+  isReplicaScriptQuote,
+} from "../shared/commerce.ts";
 import type { JsonObject } from "../shared/types.ts";
 import { asObject } from "./api-test.ts";
 
@@ -53,6 +58,7 @@ const labels: Record<string, string> = {
   storyStyle: "剧情风格",
   durationSeconds: "成片时长（秒）",
   version: "当前稿件版本",
+  revision: "当前创作版本",
   draftVersion: "稿件版本",
   digest: "稿件摘要（按原稿返回）",
   copyId: "副本编号（新的 UUID）",
@@ -70,9 +76,13 @@ const labels: Record<string, string> = {
 const idLabel = computed(() =>
   props.action.path.startsWith("presets/")
     ? "系统音色"
-    : props.action.path.startsWith("drafts/")
-      ? "稿件编号"
-      : "操作编号",
+    : props.action.path === exactProductionPath
+      ? "分析操作编号"
+      : props.action.path.includes("creations/")
+        ? "创作编号"
+        : props.action.path.startsWith("drafts/")
+          ? "稿件编号"
+          : "操作编号",
 );
 const fields = computed(() => {
   const list: Field[] = [];
@@ -126,7 +136,7 @@ const fields = computed(() => {
   collect(input.value, []);
   if (
     props.action.tool === "viral-replication" &&
-    props.action.path === "quote"
+    (props.action.path === "quote" || props.action.path === exactAnalysisPath)
   ) {
     const audio = asObject(input.value.audio);
     // 旧单省略开关时按原来的替换行为展示，只有亲自修改开关才写入 JSON。
@@ -172,7 +182,8 @@ const fields = computed(() => {
   return list.filter(
     (f) =>
       f.key !== "position" ||
-      (props.action.path === "quote" &&
+      ((props.action.path === "quote" ||
+        props.action.path === exactAnalysisPath) &&
         asObject(input.value.audio).replaceSpeech !== false &&
         asObject(input.value.subtitles).removeOriginal === true &&
         asObject(input.value.subtitles).generateNew === true),
@@ -204,9 +215,10 @@ function options(f: Field): Choice[] | undefined {
   if (f.key === "mode")
     return props.modes
       .filter((m) =>
-        props.action.path === "scripts/quote"
+        isReplicaScriptQuote(props.action.path)
           ? m.mode === "SIMILAR"
-          : props.action.path === "quote"
+          : props.action.path === "quote" ||
+              props.action.path === exactAnalysisPath
             ? m.mode === "EXACT" || m.mode === input.value.mode
             : true,
       )
@@ -344,7 +356,7 @@ function update(f: Field, e: Event) {
          <option v-if="f.key!=='position'" disabled value="">请选择</option><option v-for="o in options(f)" :key="o.value" :value="o.value">{{ o.label }}</option>
        </select>
        <textarea v-else-if="['text','requirements','script','scriptText','prompt','source'].includes(f.key)" :value="String(f.value)" :disabled="disabled" rows="3" @input="update(f,$event)" />
-       <input v-else :type="['durationSeconds','draftVersion','version'].includes(f.key)?'number':'text'" :value="f.value" :disabled="disabled" :maxlength="f.key==='tags'?10:undefined" @input="f.key!=='tags' && update(f,$event)" @change="f.key==='tags' && update(f,$event)" />
+       <input v-else :type="['durationSeconds','draftVersion','version','revision'].includes(f.key)?'number':'text'" :value="f.value" :disabled="disabled" :maxlength="f.key==='tags'?10:undefined" @input="f.key!=='tags' && update(f,$event)" @change="f.key==='tags' && update(f,$event)" />
      </template>
    </label>
  </div>

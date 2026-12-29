@@ -12,6 +12,7 @@ import { ApiError, api, message, sdkWorkbench } from "./api.ts";
 import MerchantEmbedLink from "./MerchantEmbedLink.vue";
 import { menuFor, toolsFor, usePage } from "./navigation.ts";
 import PagePlaceholder from "./PagePlaceholder.vue";
+import SdkCreationGuide from "./SdkCreationGuide.vue";
 import { SessionRefresh } from "./session-refresh.ts";
 import WorkbenchConnect from "./WorkbenchConnect.vue";
 import WorkspaceSidebar from "./WorkspaceSidebar.vue";
@@ -218,7 +219,15 @@ onBeforeUnmount(() => {
     <button v-if="mobileMenu" class="sidebar-scrim" aria-label="关闭导航" @click="mobileMenu = false"></button>
     <WorkspaceSidebar :items="menu" :modern="modern" :version="config?.sdkVersion" :mobile-open="mobileMenu"/>
     <div class="platform-body">
-      <header class="platform-topbar"><div class="page-breadcrumb"><button class="icon-button mobile-menu-toggle" aria-label="展开导航" @click="mobileMenu = !mobileMenu"><Icon name="menu" /></button><span>{{ breadcrumb }}</span><Icon name="chevron" /><strong>{{ page.title }}</strong></div><div v-if="guest" class="account-actions"><button class="primary" @click="connectDialog?.open()">连接我的商户</button></div><div v-else-if="session" class="account-actions"><button class="icon-button" aria-label="刷新账户数据" title="刷新账户数据" :disabled="busy || switching" @click="run(refresh)"><Icon name="refresh"/></button><RouterLink class="button" to="/credits">消耗记录</RouterLink><span class="topbar-divider"></span><span class="avatar">{{ session.user.name.slice(-1) }}</span><select :value="session.user.id" :disabled="busy" aria-label="当前用户" @change="chooseUser"><option v-for="user in session.users" :key="user.id" :value="user.id">{{ user.name }}</option></select><button v-if="tunnel" :disabled="busy" @click="run(logout)">退出</button></div></header>
+      <header class="platform-topbar">
+        <div class="page-breadcrumb">
+          <button class="icon-button mobile-menu-toggle" aria-label="展开导航" @click="mobileMenu = !mobileMenu"><Icon name="menu" /></button>
+          <span>{{ breadcrumb }}</span><Icon name="chevron" /><strong>{{ page.title }}</strong>
+          <SdkCreationGuide v-if="modern && pageAvailable && page.sdkPage" :key="page.sdkPage" :page="page.sdkPage" :title="page.title" />
+        </div>
+        <div v-if="guest" class="account-actions"><button class="primary" @click="connectDialog?.open()">连接我的商户</button></div>
+        <div v-else-if="session" class="account-actions"><button class="icon-button" aria-label="刷新账户数据" title="刷新账户数据" :disabled="busy || switching" @click="run(refresh)"><Icon name="refresh"/></button><RouterLink class="button" to="/credits">消耗记录</RouterLink><span class="topbar-divider"></span><span class="avatar">{{ session.user.name.slice(-1) }}</span><select :value="session.user.id" :disabled="busy" aria-label="当前用户" @change="chooseUser"><option v-for="user in session.users" :key="user.id" :value="user.id">{{ user.name }}</option></select><button v-if="tunnel" :disabled="busy" @click="run(logout)">退出</button></div>
+      </header>
       <div v-if="config?.quoteOnly" class="app-alert" role="status">核价模式 · 只核对商户编号、带货替换模型、配乐版本及报价，已禁止提交生成。</div>
       <div v-if="error" class="app-alert" role="alert"><Icon name="warning" /><span>{{ error }}</span><button class="icon-button" aria-label="关闭提示" @click="error = ''"><Icon name="close" /></button></div>
       <main class="platform-main" :class="{ 'platform-main--creation': page.sdkPage }">
@@ -250,5 +259,34 @@ onBeforeUnmount(() => {
 .commerce-local {
   max-width: 1100px;
   margin: 0 auto;
+}
+/* 指南放在原顶栏内，窄屏把入口排到标题下，保持 SDK 可用高度。 */
+@media (max-width: 980px) {
+  .platform-topbar:has(.guide-trigger) {
+    gap: 6px;
+    padding-inline: 12px;
+  }
+  .platform-topbar:has(.guide-trigger) .account-actions {
+    min-width: 0;
+    gap: 4px;
+  }
+  .platform-topbar:has(.guide-trigger) .account-actions select {
+    min-width: 0;
+    text-overflow: ellipsis;
+  }
+}
+@media (max-width: 490px) {
+  .page-breadcrumb:has(.guide-trigger) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 1px 4px;
+  }
+  .page-breadcrumb:has(.guide-trigger) .mobile-menu-toggle {
+    grid-row: span 2;
+  }
+  .platform-topbar:has(.guide-trigger) .account-actions :is(button, a) {
+    padding-inline: 5px;
+    font-size: 12px;
+  }
 }
 </style>

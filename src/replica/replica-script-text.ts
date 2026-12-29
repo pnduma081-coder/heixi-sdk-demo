@@ -2,7 +2,11 @@ import type { ReplicaDraft, ReplicaScript } from "./replica-script.ts";
 
 export type ReplicaEditorDraft = Pick<
   ReplicaDraft,
-  "script" | "modelAudio" | "replaceSpeech" | "sceneCuts"
+  | "script"
+  | "modelAudio"
+  | "replaceSpeech"
+  | "sceneCuts"
+  | "timedDialogueShotIds"
 >;
 type Draft = ReplicaEditorDraft;
 const BEAT_LINE =
@@ -15,6 +19,78 @@ export const REPLICA_SCRIPT_LIMIT = 4000;
 
 export type ReplicaBeatForm = { start: number; end: number; text: string };
 export type ReplicaCutForm = { time: number; keep: boolean };
+export type DialogueTurn = {
+  time: string;
+  speaker: string;
+  presence: string;
+  listener: string;
+  text: string;
+};
+const role = /^[\p{L}\p{N}·、（）() -]{1,32}$/u;
+const position = ["画内", "画外", "待确认"];
+function validateTurn(turn: DialogueTurn) {
+  if (
+    !role.test(turn.speaker.trim()) ||
+    !role.test(turn.listener.trim()) ||
+    !position.includes(turn.presence)
+  )
+    throw new Error("说话人和对象各填 1–32 个字符，无法确认时填“待确认”。");
+  if (/[\p{Cc}\p{Cf}\uD800-\uDFFF\u2028\u2029]/u.test(turn.text))
+    throw new Error("一句台词只能写一行，删除台词可保留本句动作。");
+}
+
+// 只有平台明确列出的镜头才按行编辑。台词中的全角竖线仍属原文，时间部分保留原精度。
+export function parseTurns(dialogue: string): DialogueTurn[] {
+  if (!dialogue || dialogue.length > REPLICA_SCRIPT_LIMIT)
+    throw new Error("分时对白不完整，请重新读取原稿。");
+  return dialogue.split("\n").map((line) => {
+    const [time, speaker, presence, listener, ...rest] = line.split("｜");
+    const match = /^(\d{1,3}(?:\.\d{1,6})?)–(\d{1,3}(?:\.\d{1,6})?)秒$/u.exec(
+      time,
+    );
+    if (
+      !match ||
+      Number(match[2]) > 60 ||
+      Number(Number(match[1]).toFixed(3)) >=
+        Number(Number(match[2]).toFixed(3)) ||
+      !rest.length
+    )
+      throw new Error("发言时间或格式不完整，请重新读取原稿。");
+    const turn = { time, speaker, presence, listener, text: rest.join("｜") };
+    validateTurn(turn);
+    return turn;
+  });
+}
+
+function dialogueText(shot: ReplicaShotForm, initial: ReplicaShotForm) {
+  if (!initial.turns && !shot.turns) return shot.dialogue;
+  if (
+    !shot.turns ||
+    !initial.turns ||
+    shot.turns.length !== initial.turns.length ||
+    shot.dialogue !== initial.dialogue
+  )
+    throw new Error("请保留原来的发言行数、时间和顺序。");
+  const originalLines = initial.dialogue.split("\n");
+  return shot.turns
+    .map((turn, i) => {
+      const original = initial.turns?.[i];
+      if (turn.time !== original?.time)
+        throw new Error("不能更改原片的发言时段。");
+      validateTurn(turn);
+      if (JSON.stringify(original) === JSON.stringify(turn))
+        return originalLines[i];
+      return [
+        turn.time,
+        turn.speaker.trim(),
+        turn.presence,
+        turn.listener.trim(),
+        turn.text.trim(),
+      ].join("｜");
+    })
+    .join("\n");
+}
+
 export type ReplicaShotForm = {
   id: string;
   start: number;
@@ -22,6 +98,7 @@ export type ReplicaShotForm = {
   picture: string;
   camera: string;
   dialogue: string;
+  turns?: DialogueTurn[];
   /** 按时间分句的动作；旧稿或已改成自由文字的动作没有分句，整段在 action。 */
   beats: ReplicaBeatForm[] | null;
   action: string;
@@ -89,6 +166,9 @@ export function replicaScriptForm(draft: Draft): ReplicaScriptForm {
         picture: shot.picture,
         camera: shot.camera,
         dialogue: shot.dialogue ?? "",
+        ...(draft.modelAudio && draft.timedDialogueShotIds?.includes(shot.id)
+          ? { turns: parseTurns(shot.dialogue ?? "") }
+          : {}),
         beats: parsed.beats,
         action: parsed.beats ? "" : parsed.text,
         cuts: times.map((time) => ({
@@ -158,7 +238,9 @@ export function replicaScriptFromForm(
         shot.end !== source.end
       )
         throw new Error("请保持原稿镜头身份与时间范围。");
-      const originalBeats = initial.shots[index].beats;
+      const previous = initial.shots[index];
+      const originalBeats = previous.beats;
+      const dialogue = dialogueText(shot, previous);
       if (
         originalBeats &&
         (!shot.beats ||
@@ -171,14 +253,14 @@ export function replicaScriptFromForm(
       )
         throw new Error("每句动作的时间固定，只能修改文字。");
       // 没动过的镜头原样交回，不因为重新拼行改掉原稿的写法。
-      if (JSON.stringify(shot) === JSON.stringify(initial.shots[index]))
+      if (JSON.stringify(shot) === JSON.stringify(previous))
         return { ...source };
       const name = `第 ${index + 1} 镜`;
       if (
         [
           shot.picture,
           shot.camera,
-          ...(draft.modelAudio ? [shot.dialogue] : []),
+          ...(draft.modelAudio ? [dialogue] : []),
         ].some((value) => value.length > REPLICA_SCRIPT_LIMIT)
       )
         throw new Error(
@@ -192,7 +274,13 @@ export function replicaScriptFromForm(
         );
       if (!shot.beats && !shot.action.trim())
         throw new Error(`${name}的动作不能为空。`);
-      const action = actionText(shot);
+      // 只改对白或画面时，动作里的时间精度、标点和分行保持原样。
+      const action =
+        shot.action === previous.action &&
+        JSON.stringify(shot.beats) === JSON.stringify(previous.beats) &&
+        JSON.stringify(shot.cuts) === JSON.stringify(previous.cuts)
+          ? source.action
+          : actionText(shot);
       if (action.length > REPLICA_SCRIPT_LIMIT)
         throw new Error(
           `${name}的动作太长，请精简到 ${REPLICA_SCRIPT_LIMIT} 字以内。`,
@@ -204,7 +292,7 @@ export function replicaScriptFromForm(
         picture: shot.picture,
         action,
         camera: shot.camera,
-        ...(draft.modelAudio ? { dialogue: shot.dialogue } : {}),
+        ...(draft.modelAudio ? { dialogue } : {}),
       };
     }),
   };

@@ -7,7 +7,7 @@ export { deliveredUrl };
 export const modes = {
   SIMILAR: {
     title: "爆款视频复刻",
-    description: "按原片分镜重制，复刻爆款",
+    description: "免费解析，编辑剧本后制作",
     recipe: "first-frame",
     sample: "knit",
     name: "燕麦色针织衫",
@@ -17,7 +17,7 @@ export const modes = {
   },
   EXACT: {
     title: "1:1 视频复刻",
-    description: "逐帧对齐，高度还原原片",
+    description: "先分析原片，再确认制作",
     recipe: "direct-edit",
     sample: "dress",
     name: "夏日连衣裙",
@@ -232,6 +232,15 @@ export function statusText(record: JsonObject) {
   if (refund.state === "PENDING" || record.state === "REFUND_PENDING")
     return "生成失败，退款处理中";
   if (record.refundUnresolved === true) return "生成失败，等待平台核对退款";
+  if (record.verificationPending === true) return "正在核实原单，请勿重复提交";
+  if (record.exactStage === "ANALYSIS" && record.state === "COMPLETED")
+    return record.retryProductionId ? "可重新报价" : "待确认制作";
+  const recovery = asObject(record.recovery);
+  if (recovery.refundReview === true) return "退款待核对，请保留原单";
+  if (recovery.retrying === true)
+    return typeof recovery.segment === "number"
+      ? `正在恢复第 ${recovery.segment} 段`
+      : "正在恢复未完成片段";
   if (record.status === "PROCESSING" && record.operationId) {
     const phase = typeof record.phase === "string" ? record.phase : "";
     if (!phase) return "正在导出成片";

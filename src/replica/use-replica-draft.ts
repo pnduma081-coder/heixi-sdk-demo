@@ -1,4 +1,5 @@
 import { computed, type Ref, ref } from "vue";
+import { draftVideoPath, timedRegeneratePath } from "../../shared/commerce.ts";
 import { message } from "../api.ts";
 import type {
   CommerceQuote,
@@ -16,7 +17,8 @@ export function useReplicaDraft({
   busy,
   error,
   notice,
-  openQuote,
+  presentQuote,
+  signal,
   refresh,
   clearResult,
 }: {
@@ -25,12 +27,17 @@ export function useReplicaDraft({
   busy: Ref<boolean>;
   error: Ref<string>;
   notice: Ref<string>;
-  openQuote: () => void;
+  presentQuote: (quote: CommerceQuote) => void;
+  signal: AbortSignal;
   refresh: () => void;
   clearResult: () => void;
 }) {
   const draft = ref<ReplicaDraft>();
   const savedScript = ref("");
+  const scriptValidationError = ref("");
+  let planningAgain:
+    | { id: string; revision: number; requestId: string; expiresAt?: number }
+    | undefined;
   const renderPending = ref(false);
   let renderRequestId: string = crypto.randomUUID();
   const draftDirty = computed(
@@ -41,6 +48,11 @@ export function useReplicaDraft({
     const parsed = parseReplicaDraft(value);
     if (expectedId && parsed.id !== expectedId)
       throw new Error("平台稿件与当前记录不一致。");
+    showDraft(parsed);
+  }
+  function showDraft(parsed: ReplicaDraft) {
+    planningAgain = undefined;
+    scriptValidationError.value = "";
     draft.value = parsed;
     savedScript.value = JSON.stringify(draft.value.script);
     renderPending.value = draft.value.status === "SUBMITTED";
@@ -55,8 +67,7 @@ export function useReplicaDraft({
     )
       return;
     draft.value.script = value;
-    if (current.value?.path === "drafts/{id}/videos/quote")
-      current.value = undefined;
+    if (current.value?.path === draftVideoPath) current.value = undefined;
     renderRequestId = crypto.randomUUID();
   }
   async function saveReviewedDraft() {
@@ -74,7 +85,7 @@ export function useReplicaDraft({
       saved.status !== "DRAFT"
     )
       throw new Error("平台未返回本稿的最新保存版本，请重新读取原稿。");
-    installDraft(saved, String(previous.id));
+    showDraft(saved);
   }
   async function saveScript() {
     if (busy.value || renderPending.value || draft.value?.status !== "DRAFT")
@@ -90,6 +101,71 @@ export function useReplicaDraft({
       busy.value = false;
     }
   }
+  async function regenerateScript() {
+    const record = draft.value;
+    if (
+      !record?.creationId ||
+      !record.creationRevision ||
+      record.status !== "DRAFT" ||
+      draftDirty.value ||
+      busy.value ||
+      renderPending.value ||
+      scriptValidationError.value
+    )
+      return;
+    const { creationId: id, creationRevision: revision } = record;
+    if (
+      planningAgain?.id !== id ||
+      planningAgain.revision !== revision ||
+      (planningAgain.expiresAt !== undefined &&
+        planningAgain.expiresAt <= Date.now())
+    )
+      planningAgain = { id, revision, requestId: crypto.randomUUID() };
+    busy.value = true;
+    error.value = "";
+    try {
+      const q = await flow.quote(
+        timedRegeneratePath,
+        { id, revision },
+        planningAgain.requestId,
+      );
+      if (q.creationId !== id) throw new Error("返回的创作与当前剧本不一致。");
+      if (signal.aborted) return;
+      planningAgain.expiresAt = Date.parse(q.expiresAt);
+      presentQuote(q);
+    } catch (cause) {
+      if (!signal.aborted) error.value = message(cause);
+    } finally {
+      busy.value = false;
+    }
+  }
+
+  async function openPlannedDraft(q: CommerceQuote, signal: AbortSignal) {
+    if (q.creationId) {
+      const row = await flow.read(
+        "creations/{id}",
+        { id: q.creationId },
+        signal,
+      );
+      signal.throwIfAborted();
+      const saved = parseReplicaDraft(row.draft);
+      if (
+        row.id !== q.creationId ||
+        row.latestPlanningOperationId !== q.id ||
+        saved.sourceOperationId !== q.id ||
+        saved.id !== row.currentDraftId ||
+        saved.creationId !== q.creationId
+      )
+        throw new Error("创作已有更新，请从作品记录打开当前剧本。");
+      showDraft(saved);
+    } else {
+      // 尚未绑定创作编号的历史剧本仍按原规划查询。
+      const saved = await flow.read("drafts/{id}", { id: q.id }, signal);
+      signal.throwIfAborted();
+      installDraft(saved, q.id);
+    }
+  }
+
   async function quoteReviewedVideo() {
     if (busy.value || renderPending.value || draft.value?.status !== "DRAFT")
       return;
@@ -99,18 +175,18 @@ export function useReplicaDraft({
       await saveReviewedDraft();
       if (!draft.value) return;
       if (
-        current.value?.path !== "drafts/{id}/videos/quote" ||
+        current.value?.path !== draftVideoPath ||
         Date.parse(current.value.expiresAt) <= Date.now()
       ) {
-        if (current.value?.path === "drafts/{id}/videos/quote")
+        if (current.value?.path === draftVideoPath)
           renderRequestId = crypto.randomUUID();
         current.value = await flow.quote(
-          "drafts/{id}/videos/quote",
+          draftVideoPath,
           replicaDraftReference(draft.value),
           renderRequestId,
         );
       }
-      openQuote();
+      presentQuote(current.value);
     } catch (cause) {
       error.value = message(cause);
     } finally {
@@ -153,6 +229,8 @@ export function useReplicaDraft({
 
   function clearDraft() {
     draft.value = undefined;
+    scriptValidationError.value = "";
+    planningAgain = undefined;
     savedScript.value = "";
     renderPending.value = false;
     renderRequestId = crypto.randomUUID();
@@ -161,6 +239,9 @@ export function useReplicaDraft({
     draft,
     renderPending,
     draftDirty,
+    scriptValidationError,
+    regenerateScript,
+    openPlannedDraft,
     installDraft,
     editDraft,
     saveScript,

@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import vue from "@vitejs/plugin-vue";
+import Ajv from "ajv";
 import { chromium } from "playwright-core";
 import { build, preview } from "vite";
 import { resolveConfig } from "../../server/config.ts";
@@ -12,11 +14,65 @@ import { createHandler } from "../../server/http.ts";
 import { Operations } from "../../server/operations.ts";
 import { ResultService } from "../../server/results.ts";
 import { Store } from "../../server/store.ts";
+import studioSchemas from "../../server/studio-schemas.json" with {
+  type: "json",
+};
 import {
   commerceFixture,
   media,
   mediaOrigin,
 } from "./local-commerce-fixture.mjs";
+
+// 在商户后端出站处逐项核对实际请求，缺少本地合同的基础浏览器测试仍使用独立桩。
+async function replicaRequests(file) {
+  if (!file) return;
+  const raw = await readFile(file);
+  assert.equal(
+    createHash("sha256").update(raw).digest("hex"),
+    studioSchemas.sha256,
+  );
+  const { paths } = JSON.parse(raw);
+  const id = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
+  const ajv = new Ajv({ strict: true, formats: { uuid: id } });
+  const expected = new Set([
+    "analyses/quote",
+    "analyses/{id}/videos/quote",
+    "v2/scripts/quote",
+    "v2/creations/{id}/scripts/quote",
+    "drafts/{id}",
+    "drafts/{id}/videos/quote",
+    "drafts/{id}/copy",
+    "operations/{id}/confirm",
+  ]);
+  const validators = new Map(
+    [...expected].map((endpoint) => {
+      const path = paths[`/open/video-workflows/viral-replication/${endpoint}`];
+      const method = endpoint === "drafts/{id}" ? "put" : "post";
+      return [
+        `${method.toUpperCase()} ${endpoint}`,
+        ajv.compile(
+          path[method].requestBody.content["application/json"].schema,
+        ),
+      ];
+    }),
+  );
+  return {
+    check(method, endpoint, body) {
+      const path = endpoint
+        .split("/")
+        .map((s) => (id.test(s) ? "{id}" : s))
+        .join("/");
+      const key = `${method} ${path}`;
+      const validate = validators.get(key);
+      assert(validate, key);
+      assert(validate(body), `${key} ${ajv.errorsText(validate.errors)}`);
+      expected.delete(path);
+    },
+    done() {
+      assert.deepEqual([...expected], []);
+    },
+  };
+}
 
 const file = (name) =>
   fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
@@ -35,7 +91,8 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
   await build({ ...buildConfig, plugins: [vue()] });
   const evidence = process.env.SDK_UI_EVIDENCE_DIR;
   if (evidence) await mkdir(evidence, { recursive: true });
-  const platform = commerceFixture();
+  const contract = await replicaRequests(process.env.F072_OPENAPI);
+  const platform = commerceFixture(contract?.check);
   const store = new Store(":memory:");
   t.after(() => store.close());
   let handler;
@@ -269,8 +326,8 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     await verifySpeechOff();
     await radio("quality", "720").waitFor();
     assert.equal(await qualityGroup.locator('input[value="480"]').count(), 0);
-    await qualityGroup.getByText("7 算力/秒", { exact: true }).waitFor();
-    await main.getByText(/3 算力.秒 × 4 秒，预估 12 算力/).waitFor();
+    await main.getByText(/先核对分析费/).waitFor();
+    assert.equal(await main.getByText(/预估 12 算力/).count(), 0);
     await speechSwitch.check();
     const replacementScript = main.locator("#rpScript");
     await replacementScript.fill("😀".repeat(501));
@@ -282,13 +339,88 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     await main.locator("#rpScript").fill("杯身采用保温设计");
     await radio("captions", "是").click();
     await main.locator("#rpRun").click();
-    const quote = main.getByRole("dialog", { name: "确认成片报价" });
-    await quote.getByText("12 算力", { exact: true }).waitFor();
-    await quote.getByRole("button", { name: "取消", exact: true }).click();
+    const analysisQuote = main.getByRole("dialog", { name: "确认分析报价" });
+    await analysisQuote.getByText("0 算力", { exact: true }).waitFor();
+    const planningA = platform.operations[0];
+    assert.equal(planningA.endpoint, "analyses/quote");
+    await analysisQuote
+      .getByRole("button", { name: "取消", exact: true })
+      .click();
     assert.equal(platform.operations.length, 1);
-    assert(!platform.operations[0].approved && !platform.operations[0].charged);
-    await main.locator("#rpRun").click();
-    await quote.getByRole("button", { name: "批准并确认生成" }).click();
+    assert(!planningA.approved && !planningA.charged);
+    await page.reload();
+    await main.locator("#rpHistory").click();
+    await main
+      .locator(`[data-record-id="${planningA.id}"]`)
+      .getByRole("button", { name: "查询原单", exact: true })
+      .click();
+    await analysisQuote
+      .getByRole("button", { name: "取消", exact: true })
+      .click();
+    await main
+      .getByRole("button", { name: "查看分析报价", exact: true })
+      .click();
+    assert.equal(platform.operations.length, 1);
+    assert(!planningA.approved && !planningA.charged);
+    await analysisQuote.getByRole("button", { name: "批准并确认分析" }).click();
+    await main.locator("#rpProduction").waitFor();
+    assert.equal(platform.operations.length, 1);
+    assert(planningA.approved && planningA.charged);
+    assert(
+      !platform.calls.some(
+        ([, p]) =>
+          p.includes(`${planningA.id}/exports`) ||
+          p.includes(`${planningA.id}/generation`),
+      ),
+    );
+    await page.reload();
+    await main.locator("#rpHistory").click();
+    await main.getByRole("button", { name: "继续制作", exact: true }).click();
+    await main.locator("#rpProduction").waitFor();
+    await main.locator("#rpBefore video").waitFor();
+    if (evidence)
+      await page.screenshot({ path: resolve(evidence, "analysis-ready.png") });
+    await main.locator("#rpProduction").click();
+    assert.equal(await main.locator("#rpFile").count(), 0);
+    const production = main.getByRole("dialog", { name: "确认制作报价" });
+    await production.getByText("12 算力", { exact: true }).waitFor();
+    await production
+      .getByText("参考视频输入：4 算力", { exact: true })
+      .waitFor();
+    await production.getByText("图片：0 算力", { exact: true }).waitFor();
+    await production
+      .getByText("含参考视频输出：8 算力", { exact: true })
+      .waitFor();
+    const firstOrder = platform.operations[1];
+    assert.equal(firstOrder.endpoint, `analyses/${planningA.id}/videos/quote`);
+    assert.notEqual(firstOrder.id, planningA.id);
+    assert.equal(firstOrder.analysisOperationId, planningA.id);
+    if (evidence)
+      await page.screenshot({
+        path: resolve(evidence, "production-quote.png"),
+      });
+    await production.getByRole("button", { name: "取消", exact: true }).click();
+    assert(!firstOrder.charged && !firstOrder.approved);
+    await main.locator("#rpProduction").click();
+    await production.getByRole("button", { name: "取消", exact: true }).click();
+    await page.reload();
+    await main.locator("#rpHistory").click();
+    await main.getByRole("button", { name: "继续制作", exact: true }).click();
+    await main
+      .getByRole("button", { name: "查看已有制作单", exact: true })
+      .click();
+    await production
+      .getByText(`操作编号 ${firstOrder.id}`, { exact: true })
+      .waitFor();
+    assert(!firstOrder.charged && !firstOrder.approved);
+    assert.equal(platform.operations.length, 2);
+    await production
+      .getByRole("button", { name: "批准并确认制作" })
+      .evaluate((b) => {
+        b.click();
+        b.click();
+      });
+    const quote = main.getByRole("dialog", { name: "确认成片报价" });
     const progress = main.locator("#rpStatus");
     await progress.getByText(/分离人声与背景音（SEPARATE）/).waitFor();
     const checkedAt = await progress.locator("time").getAttribute("datetime");
@@ -314,7 +446,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
       0,
     );
     await history.getByRole("button", { name: "关闭", exact: true }).click();
-    const firstOrder = platform.operations[0];
+    assert(firstOrder.charged && firstOrder.approved);
     const firstUrl = media("viral-replication", firstOrder.id);
     platform.finishReplicaExport(firstOrder.id, {
       url: firstUrl,
@@ -326,7 +458,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     await verifyDeliveredVideo("viral-replication", firstOrder.id);
     await main.getByText(audioNotice, { exact: false }).waitFor();
     assert.deepEqual(platform.calls.slice(beforeResume), [
-      ["GET", `${original}operations/${platform.operations[0].id}`],
+      ["GET", `${original}operations/${firstOrder.id}`],
       ["GET", `${original + firstOrder.id}/generation`],
       ["GET", `${original + firstOrder.id}/exports`],
     ]);
@@ -406,7 +538,9 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     async function inspectQuote(name, index, specs) {
       const dialog = main.getByRole("dialog", { name, exact: true });
       await dialog.waitFor();
-      const operation = platform.operations[index];
+      const operation = platform.operations.filter(
+        (q) => q.tool === "short-drama",
+      )[index - 1];
       await dialog
         .getByText(`${operation.credits} 算力`, { exact: true })
         .waitFor();
@@ -456,7 +590,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     await main.getByRole("button", { name: /剧本.*查看原单/ }).click();
     await inspectQuote("确认剧本报价", 1, "合成保温杯");
     assert.deepEqual(confirmations, []);
-    assert.equal(platform.operations.length, 2);
+    assert.equal(platform.operations.length, 3);
     await scriptDialog
       .getByRole("button", { name: "批准并确认生成", exact: true })
       .click();
@@ -479,9 +613,9 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     );
     await page.keyboard.press("Enter");
     await videoDialog.waitFor({ state: "hidden" });
-    assert.equal(platform.operations.length, 3);
-    assert(!platform.operations[2].approved && !platform.operations[2].charged);
-    assert.deepEqual(confirmations, [platform.operations[1].clientRequestId]);
+    assert.equal(platform.operations.length, 4);
+    assert(!platform.operations[3].approved && !platform.operations[3].charged);
+    assert.deepEqual(confirmations, [platform.operations[2].clientRequestId]);
     await getVideoQuote.click();
     await inspectQuote("确认成片报价", 2, "稿件版本 3 · 1080P · 1:1");
     // 连续激活同一个已显示的批准按钮，只能消费同一份显式确认一次。
@@ -500,24 +634,24 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     const charged = platform.operations.filter((q) => q.charged);
     assert.deepEqual(
       charged.map((q) => q.credits),
-      [12, 5, 40],
+      [0, 12, 5, 40],
     );
     assert.equal(
-      charged[1].input.assetIds[0],
+      charged[2].input.assetIds[0],
       platform.uploads.find((a) => a.path === "materials/images").id,
     );
-    assert.equal(charged[1].input.brief.storyStyle, "家庭温情");
-    assert.equal(charged[2].input.draftVersion, platform.draft.version);
+    assert.equal(charged[2].input.brief.storyStyle, "家庭温情");
+    assert.equal(charged[3].input.draftVersion, platform.draft.version);
     assert.deepEqual(
-      [charged[2].input.resolution, charged[2].input.ratio],
+      [charged[3].input.resolution, charged[3].input.ratio],
       ["1080p", "1:1"],
     );
-    assert.equal(platform.operations.length, 3);
+    assert.equal(platform.operations.length, 4);
     assert.equal(platform.draft.version, 3);
     assert.deepEqual(nativeDialogs, []);
     assert.deepEqual(confirmations, [
-      charged[1].clientRequestId,
       charged[2].clientRequestId,
+      charged[3].clientRequestId,
     ]);
     assert(
       charged
@@ -584,7 +718,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     const scriptQuote = main.getByRole("dialog", { name: "确认剧本解析报价" });
     await scriptQuote.getByText("0 算力", { exact: true }).waitFor();
     const planning = platform.operations.at(-1);
-    assert.equal(planning.endpoint, "scripts/quote");
+    assert.equal(planning.endpoint, "v2/scripts/quote");
     assert.equal(planning.input.audio, undefined);
     assert.deepEqual(planning.input.subtitles, {
       removeOriginal: true,
@@ -601,7 +735,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
       .click();
     assert.equal(planning.charged, false);
     await main.locator("#rpRun").click();
-    await scriptQuote.getByRole("button", { name: "批准并确认生成" }).click();
+    await scriptQuote.getByRole("button", { name: "批准并解析剧本" }).click();
     await main.getByRole("region", { name: "爆款剧本确认" }).waitFor();
     assert.equal(planning.charged, true);
     assert.equal(planning.credits, 0);
@@ -619,6 +753,7 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
       .filter({ hasText: planning.id })
       .getByRole("button", { name: "查看剧本", exact: true })
       .click();
+    await main.getByRole("region", { name: "爆款剧本确认" }).waitFor();
     assert(
       platform.calls.some(
         ([method, path]) =>
@@ -627,10 +762,34 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     );
     assert.equal(
       platform.operations.filter(
-        (q) => q.endpoint === "scripts/quote" && q.tool === "viral-replication",
+        (q) =>
+          q.endpoint === "v2/scripts/quote" && q.tool === "viral-replication",
       ).length,
       1,
     );
+    const firstTurn = main.getByRole("group", { name: "第 1 镜第 1 句" });
+    await firstTurn.getByLabel("说话人").fill("买家");
+    await firstTurn.getByLabel("台词").fill("这只杯子能装多少水？");
+    const secondTurn = main.getByRole("group", { name: "第 1 镜第 2 句" });
+    await secondTurn.getByLabel("对象").fill("买家");
+    await secondTurn.getByLabel("台词").fill("");
+    await secondTurn.getByLabel("台词").fill("容量｜三百毫升。");
+    await firstTurn.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    if (evidence)
+      await page.screenshot({ path: resolve(evidence, "timed-turns.png") });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await firstTurn.evaluate((el) => el.scrollIntoView({ block: "center" }));
+    assert(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= window.innerWidth + 1,
+      ),
+    );
+    await firstTurn.getByLabel("台词").fill("这只杯子能装多少水？");
+    if (evidence)
+      await page.screenshot({
+        path: resolve(evidence, "timed-turns-mobile.png"),
+      });
+    await page.setViewportSize({ width: 1500, height: 900 });
     await main.locator("#rpShotPicture0").fill("修改后的商品细节");
     await main
       .locator('label:has(input[name="rpCut-0-2"][value="remove"])')
@@ -648,6 +807,10 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
     const savedDraft = platform.replicaDrafts.get(planning.id);
     assert.equal(similar.input.digest, savedDraft.digest);
     assert.equal(savedDraft.script.shots[0].picture, "修改后的商品细节");
+    assert.equal(
+      savedDraft.script.shots[0].dialogue,
+      "0.2–2秒｜买家｜画外｜店员｜这只杯子能装多少水？\n2.2–3.2秒｜店员｜画内｜买家｜容量｜三百毫升。",
+    );
     assert(!savedDraft.script.shots[0].action.includes("2秒切换画面"));
     assert.equal(savedDraft.sceneCuts[0].time, 2);
     await quote.getByRole("button", { name: "取消", exact: true }).click();
@@ -762,12 +925,12 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
       await row.getByRole("button", { name: "查看剧本", exact: true }).click();
       assert.equal((await (await readDraft).json()).id, item.id);
     }
-    assert.equal(platform.operations.filter((q) => q.charged).length, 5);
+    assert.equal(platform.operations.filter((q) => q.charged).length, 6);
     assert.deepEqual(
       platform.operations
         .filter((q) => q.charged && q.tool === "viral-replication")
         .map((q) => q.credits),
-      [12, 0, 24],
+      [0, 12, 0, 24],
     );
     await main.locator(".rp-script-review .rp-fields").evaluate((element) => {
       element.scrollTop = 0;
@@ -816,6 +979,89 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
         resolve(evidence, "replica-mobile-layout.json"),
         `${JSON.stringify(mobileLayout, null, 2)}\n`,
       );
+    // 保留首次解析、原稿和另一份副本。只在选中的副本确认重新解析。
+    const copy = sameSourceDrafts.at(-1);
+    assert(copy.copiedFromDraftId);
+    const redo = main.getByRole("button", {
+      name: "重新解析剧本",
+      exact: true,
+    });
+    const oldCount = platform.operations.length;
+    await redo.click();
+    await scriptQuote.getByText("0 算力", { exact: true }).waitFor();
+    const again = platform.operations.at(-1);
+    assert.equal(
+      again.endpoint,
+      `v2/creations/${copy.creationId}/scripts/quote`,
+    );
+    assert.equal(again.input.revision, copy.creationRevision);
+    assert.notEqual(again.id, planning.id);
+    await scriptQuote
+      .getByRole("button", { name: "取消", exact: true })
+      .click();
+    assert(!again.approved && !again.charged);
+    await redo.click();
+    await scriptQuote.getByRole("button", { name: "批准并解析剧本" }).click();
+    await main.getByText(/剧本已就绪/).waitFor();
+    assert(again.approved && again.charged);
+    assert.equal(platform.operations.length, oldCount + 1);
+    const newVersion = platform.replicaDrafts.get(again.id);
+    assert.equal(newVersion.creationId, copy.creationId);
+    assert.equal(newVersion.creationRevision, copy.creationRevision + 1);
+    assert.equal(platform.replicaDrafts.get(planning.id).status, "SUBMITTED");
+    assert.equal(firstCopy.status, "DRAFT");
+    assert(
+      !platform.calls.some(
+        ([, p]) =>
+          p.includes(`${again.id}/exports`) ||
+          p.includes(`${again.id}/generation`),
+      ),
+    );
+    await main.locator("#rpHistory").click();
+    const updated = history.locator(`[data-record-id="${copy.creationId}"]`);
+    await updated.getByText(new RegExp(again.id)).waitFor();
+    assert.equal(await updated.count(), 1);
+    await updated
+      .getByRole("button", { name: "查看剧本", exact: true })
+      .click();
+    await main.getByRole("group", { name: "第 1 镜第 1 句" }).waitFor();
+    // 调试页只拼装下一步的参数，创作、制作和分析三种编号不可混用。
+    await page.setViewportSize({ width: 1500, height: 900 });
+    await page.goto(`${local}/api`);
+    await main.getByLabel("接口类别").selectOption("commerce");
+    const operation = main.getByLabel("电商视频操作");
+    const raw = main.getByLabel("请求 JSON");
+    const fillCreation = async (id) => {
+      await operation.selectOption("viral-replication:GET:creations/{id}");
+      await raw.fill(JSON.stringify({ id }));
+      await main
+        .getByRole("button", { name: "读取创作与当前剧本", exact: true })
+        .click();
+    };
+    await fillCreation(savedDraft.creationId);
+    await main
+      .getByRole("button", { name: "查看本单成片", exact: true })
+      .click();
+    assert.equal(JSON.parse(await raw.inputValue()).id, similar.id);
+    assert.equal(
+      await operation.inputValue(),
+      "viral-replication:GET:{id}/exports",
+    );
+    await fillCreation(copy.creationId);
+    await main.getByRole("button", { name: "重新获取逐句剧本报价" }).click();
+    const replan = JSON.parse(await raw.inputValue());
+    assert.equal(replan.id, copy.creationId);
+    assert.equal(replan.revision, newVersion.creationRevision);
+    assert.notEqual(replan.clientRequestId, again.clientRequestId);
+    await operation.selectOption("viral-replication:GET:operations/{id}");
+    await raw.fill(JSON.stringify({ id: planningA.id }));
+    await main.getByRole("button", { name: "查询原单", exact: true }).click();
+    await main.getByRole("button", { name: "按此分析获取制作报价" }).click();
+    const followUp = JSON.parse(await raw.inputValue());
+    assert.deepEqual(Object.keys(followUp).sort(), ["clientRequestId", "id"]);
+    assert.equal(followUp.id, planningA.id);
+    assert.notEqual(followUp.clientRequestId, planningA.clientRequestId);
+    assert.equal(platform.operations.length, oldCount + 1);
     assert.deepEqual(sdkCalls, []);
     assert.equal(await main.locator("iframe").count(), 0);
     assert.deepEqual(external, []);
@@ -823,5 +1069,6 @@ test("本地复刻双模式与短剧：原声与口播、商户报价、逐单�
   } catch (error) {
     throw platform.errors[0] ?? pageErrors[0] ?? error;
   }
+  contract?.done();
   assert.deepEqual(platform.errors, []);
 });

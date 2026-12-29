@@ -757,3 +757,133 @@
   display: block;
   margin-top: 4px;
 }
+
+.rp-steps {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  margin: 0;
+  padding: 10px 16px;
+  background: white;
+  border-bottom: 1px solid #e1e7ef;
+  list-style: none;
+  font-size: 13px;
+  color: #607080;
+}
+.rp-steps li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+.rp-steps li + li::before {
+  content: "";
+  background: #dde4ea;
+  width: clamp(18px, 6cqw, 88px);
+  height: 1px;
+  margin: 0 9px 0 16px;
+}
+.rp-steps span {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 21px;
+  height: 21px;
+  font-size: 12px;
+  background: #f0f3f6;
+}
+.rp-steps [aria-current],
+.rp-steps .done {
+  color: var(--rp-ink);
+}
+.rp-steps .done span {
+  background: var(--rp-tint);
+}
+.rp-steps [aria-current] {
+  font-weight: 650;
+}
+.rp-steps [aria-current] span {
+  color: white;
+  background: var(--rp-ink);
+}
+.rp-turn,
+.rp-hint {
+  line-height: 1.65;
+  border-radius: 8px;
+  padding: 12px;
+  background: var(--rp-tint);
+}
+.rp-turn {
+  margin-top: 10px;
+}
+.rp-turn strong {
+  color: var(--rp-ink);
+  font-variant-numeric: tabular-nums;
+}
+.rp-roles {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1fr);
+  gap: 8px;
+}
+.rp-turn label {
+  display: grid;
+  min-width: 0;
+  margin-top: 6px;
+  gap: 4px;
+}
+.rp-turn input,
+.rp-turn select {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #d4e3e7;
+  background: #fff;
+  border-radius: 6px;
+  padding: 7px;
+}
+.rp-price-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid #edf0f4;
+  padding: 9px 0;
+}
+.rp-price-row:last-of-type {
+  margin-bottom: 8px;
+}
+.rp-hint .rp-order {
+  margin-top: 4px;
+}
+.rp-script-review .rp-actions,
+.rp-record {
+  flex-wrap: wrap;
+}
+.rp-record > div {
+  flex: 1 1 145px;
+}
+@container replica-workspace (max-width: 640px) {
+  .rp-steps {
+    justify-content: space-between;
+    font-size: 12px;
+    padding: 9px 12px;
+  }
+  .rp-steps li {
+    gap: 3px;
+    flex-direction: column;
+  }
+  .rp-steps li + li::before {
+    display: none;
+  }
+  .rp-header {
+    padding: 10px 12px;
+    gap: 6px;
+  }
+  .rp-header h1 {
+    font-size: 16px;
+  }
+  .rp-header button {
+    padding: 7px 8px;
+  }
+}

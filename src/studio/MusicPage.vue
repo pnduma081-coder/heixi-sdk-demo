@@ -259,7 +259,7 @@ onMounted(() => {
 
 <template>
   <div class="studio" :class="{'management-page':!debug}">
-    <header class="page-heading"><div><h1>配乐工作室</h1><p>一次创作可交付多首曲目。至少一首成功按次计费，全部失败按原单退款。</p></div></header>
+    <header class="page-heading"><div><h1>配乐工作室</h1><p>先选版本并核对每次的算力。一次创作可交付多首曲目，逐首试听后再下载。至少一首成功按次计费，全部失败按原单退款。</p></div></header>
     <p v-if="!ready" class="error">请先连接商户并完成 API 配置。</p>
     <p v-if="error" ref="alert" class="error" role="alert">{{ error }}</p>
     <div class="api-test-layout">

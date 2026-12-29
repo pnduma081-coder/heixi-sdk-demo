@@ -425,7 +425,7 @@ onMounted(() => {
             <p v-if="model" class="hint">素材分析 {{ analysisCredit }} 算力 / 单{{ analysisCredit===0?'（免费）':'（已计入整单报价）' }}</p>
             <p class="hint">重试不重复收取分析费。分析失败且未创建视频时不单独扣费。最终以平台报价、扣费为准。</p>
           </div>
-          <template v-if="!quoteOnly"><h3>原片和替换素材</h3><p class="hint">一条 MP4 / MOV 原片，模特图与商品图至少上传一种。首张商品图为主图，最多三张。</p>
+          <template v-if="!quoteOnly"><h3>原片和替换素材</h3><p class="hint">添加一条 MP4 / MOV 原片。只换人就放模特图，只换商品就放商品图。商品图最多三张，第一张定款，其余补充细节。</p>
           <div v-for="(slot,i) in materialSlots" :key="i" class="entry">
             <video v-if="i===0 && slot.asset" controls :src="slot.asset.url" preload="metadata"></video>
             <img v-else-if="slot.asset" :src="slot.asset.url" :alt="slot.label" width="68" height="68" style="object-fit:contain">
@@ -436,6 +436,7 @@ onMounted(() => {
               <button @click="change(i)">移除</button>
             </template>
           </div>
+          <p v-if="person && products.length" class="hint" role="status">默认同时更换模特和商品。“其余不变”会保留其他内容。若只换商品，请明确写“保留原人物，只替换手中的商品”。</p>
           <label>补充要求（选填）<textarea v-model="prompt" maxlength="25000" placeholder="例如，保留原片运镜和背景"></textarea></label>
           <div class="actions"><button class="primary" :disabled="!canCreate" @click="create(false)">报价试算</button><button :disabled="!canCreate" @click="create(true)">直接生成</button></div>
           <p class="hint">报价试算不扣费，须另行同意后才会生成。直接生成会提交收费任务。</p></template>

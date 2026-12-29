@@ -6,7 +6,7 @@ import { MerchantClient } from "../../server/merchant.ts";
 export const mediaOrigin = "https://media.example.test";
 export const media = (tool, operationId) =>
   `${mediaOrigin}/${tool}${operationId ? `/${operationId}` : ""}.mp4`;
-export function commerceFixture() {
+export function commerceFixture(checkRequest) {
   const calls = [];
   const replicaOutputs = new Map();
   const replicaDrafts = new Map();
@@ -108,6 +108,8 @@ export function commerceFixture() {
     }
     assert.equal(category, "video-workflows");
     assert(["viral-replication", "short-drama"].includes(tool));
+    if (tool === "viral-replication" && method !== "GET")
+      checkRequest?.(method, endpoint, body);
     if (tool === "viral-replication" && endpoint === "source-speech") {
       assert.equal(method, "POST");
       assert.equal(typeof body.sourceAssetId, "string");
@@ -130,18 +132,64 @@ export function commerceFixture() {
           description: "合成男声",
         },
       ];
+    if (
+      tool === "viral-replication" &&
+      parts[0] === "creations" &&
+      parts.length === 2 &&
+      method === "GET"
+    ) {
+      const draft = [...replicaDrafts.values()].findLast(
+        (d) => d.creationId === parts[1],
+      );
+      assert(draft);
+      const render = draft.submittedOperationId;
+      return {
+        id: draft.creationId,
+        state:
+          render && replicaOutputs.get(render)?.item.status === "READY"
+            ? "COMPLETED"
+            : render
+              ? "PROCESSING"
+              : "DRAFT",
+        renderOperationId: render,
+        recordType: "CREATION",
+        revision: draft.creationRevision,
+        latestPlanningOperationId: draft.sourceOperationId,
+        currentDraftId: draft.id,
+        draft,
+      };
+    }
     if (tool === "viral-replication" && endpoint === "creations")
       return {
         items: operations
-          .filter((q) => q.tool === tool && q.charged && q.endpoint === "quote")
+          .filter(
+            (q) =>
+              q.tool === tool &&
+              q.charged &&
+              (q.endpoint === "quote" || q.exactStage) &&
+              !(
+                q.exactStage === "ANALYSIS" &&
+                operations.some(
+                  (b) => b.analysisOperationId === q.id && b.charged,
+                )
+              ),
+          )
           .map((q) => ({
             ...q,
+            source: {
+              url: media("source", q.analysisOperationId ?? q.id),
+              expired: false,
+            },
             recordType: "LEGACY",
             ...(replicaOutputs.get(q.id)?.item ?? {}),
             operationId: q.id,
           }))
           .concat(
-            [...replicaDrafts.values()].map((draft) => {
+            [
+              ...new Map(
+                [...replicaDrafts.values()].map((d) => [d.creationId, d]),
+              ).values(),
+            ].map((draft) => {
               const render = operations.find(
                 (q) => q.referenceDraftId === draft.id && q.charged,
               );
@@ -150,6 +198,10 @@ export function commerceFixture() {
                 id: draft.creationId,
                 creationId: draft.creationId,
                 recordType: "CREATION",
+                source: {
+                  url: media("source", draft.sourceOperationId),
+                  expired: false,
+                },
                 currentDraftId: draft.id,
                 sourceOperationId: draft.sourceOperationId,
                 latestPlanningOperationId: draft.copiedFromDraftId
@@ -209,6 +261,7 @@ export function commerceFixture() {
         );
         draft.script = body.script;
         draft.version++;
+        draft.creationRevision++;
         draft.digest = createHash("sha256")
           .update(JSON.stringify(body.script))
           .digest("hex");
@@ -308,6 +361,8 @@ export function commerceFixture() {
       );
       let credits = endpoint === "scripts/quote" ? 5 : 40;
       let referenceDraftId;
+      let analysis;
+      let creationId;
       if (tool === "viral-replication") {
         if (endpoint === "script/quote") {
           assert(typeof body.source === "string" && body.source.length <= 500);
@@ -316,7 +371,32 @@ export function commerceFixture() {
               body.productName.length <= 20,
           );
           credits = 2;
-        } else if (endpoint === "scripts/quote") {
+        } else if (parts[0] === "analyses" && parts[2] === "videos") {
+          analysis = operations.find(
+            (row) => row.id === parts[1] && row.exactStage === "ANALYSIS",
+          );
+          assert.equal(analysis?.state, "COMPLETED");
+          assert(analysis.charged && analysis.approved);
+          assert.notEqual(analysis.clientRequestId, body.clientRequestId);
+          assert.deepEqual(Object.keys(body), ["clientRequestId"]);
+          credits = 12;
+        } else if (parts[0] === "v2" && parts[1] === "creations") {
+          const source = [...replicaDrafts.values()].findLast(
+            (d) => d.creationId === parts[2],
+          );
+          assert.equal(source?.status, "DRAFT");
+          assert.equal(source.creationRevision, body.revision);
+          assert.deepEqual(Object.keys(body).sort(), [
+            "clientRequestId",
+            "revision",
+          ]);
+          creationId = source.creationId;
+          credits = 0;
+        } else if (
+          endpoint === "scripts/quote" ||
+          endpoint === "v2/scripts/quote"
+        ) {
+          creationId = randomUUID();
           assert.equal(body.mode, "SIMILAR");
           assert.equal(body.audio, undefined);
           assert.equal(body.requirements, undefined);
@@ -344,7 +424,8 @@ export function commerceFixture() {
           if (!body.audio.replaceSpeech) assert(!("script" in body.audio));
           if (body.subtitles.generateNew)
             assert(body.audio.replaceSpeech && body.subtitles.removeOriginal);
-          credits = 4 * mode.rates[body.resolution];
+          credits =
+            endpoint === "analyses/quote" ? 0 : 4 * mode.rates[body.resolution];
         }
       }
       const q = {
@@ -360,8 +441,46 @@ export function commerceFixture() {
         charged: false,
         expiresAt: new Date(Date.now() + 120000).toISOString(),
         tool,
-        ...(tool === "viral-replication" &&
-          endpoint === "scripts/quote" && { scriptReview: true }),
+        ...(creationId && {
+          scriptReview: true,
+          creationId,
+          creationRevision: body.revision ?? 1,
+        }),
+        ...(endpoint === "analyses/quote" && { exactStage: "ANALYSIS" }),
+        ...(analysis && {
+          exactStage: "PRODUCTION",
+          analysisOperationId: analysis.id,
+          pricingBreakdown: {
+            sourceDuration: 4,
+            imageCount: 0,
+            referenceSeconds: 4,
+            billableVideoSeconds: 4,
+            totalCredits: credits,
+            items: [
+              {
+                stageCode: "RENDER",
+                unit: "REQUEST",
+                quantity: 0,
+                unitCredits: 5,
+                credits: 0,
+              },
+              {
+                stageCode: "REFERENCE_VIDEO_INPUT",
+                unit: "SECOND",
+                quantity: 4,
+                unitCredits: 1,
+                credits: 4,
+              },
+              {
+                stageCode: "REPLICATE_VIDEO",
+                unit: "SECOND",
+                quantity: 4,
+                unitCredits: 2,
+                credits: 8,
+              },
+            ],
+          },
+        }),
         ...(referenceDraftId && {
           referenceDraftId,
           pricingBreakdown: {
@@ -436,7 +555,11 @@ export function commerceFixture() {
         replicaDrafts.set(q.id, {
           id: q.id,
           sourceOperationId: q.id,
-          creationId: randomUUID(),
+          creationId: q.creationId,
+          creationRevision: q.input.revision ? q.input.revision + 1 : 1,
+          ...(q.endpoint.startsWith("v2/") && {
+            timedDialogueShotIds: ["shot-1"],
+          }),
           version: 1,
           digest: "b".repeat(64),
           status: "DRAFT",
@@ -455,14 +578,17 @@ export function commerceFixture() {
                 picture: "商品在桌面上",
                 action: "0–2秒：展示商品细节\n2秒切换画面\n2–4秒：展示商品使用",
                 camera: "中景",
-                dialogue: "便携好用",
+                dialogue: q.endpoint.startsWith("v2/")
+                  ? "0.2–2秒｜主持人｜画外｜店员｜这只杯子多大？\n2.2–3.2秒｜店员｜画内｜主持人｜三百毫升。"
+                  : "便携好用",
               },
             ],
           },
         });
       } else if (
         q.tool === "viral-replication" &&
-        q.endpoint !== "script/quote"
+        q.endpoint !== "script/quote" &&
+        q.exactStage !== "ANALYSIS"
       ) {
         if (q.referenceDraftId) {
           const draft = replicaDrafts.get(q.referenceDraftId);
@@ -475,7 +601,12 @@ export function commerceFixture() {
             id: randomUUID(),
             createdAt: new Date().toISOString(),
             status: "PROCESSING",
-            phase: q.input.audio?.replaceSpeech ? "SEPARATE" : "SEGMENTS",
+            phase: (
+              operations.find((row) => row.id === q.analysisOperationId)
+                ?.input ?? q.input
+            ).audio?.replaceSpeech
+              ? "SEPARATE"
+              : "SEGMENTS",
             asset: null,
           },
         });

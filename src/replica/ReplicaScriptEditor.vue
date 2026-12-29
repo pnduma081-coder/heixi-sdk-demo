@@ -16,6 +16,7 @@ const props = defineProps<{
   disabled: boolean;
   modelAudio: boolean;
   replaceSpeech?: boolean;
+  timedDialogueShotIds?: string[];
   sceneCuts?: { shotId: string; time: number }[];
 }>();
 const emit = defineEmits<{
@@ -27,6 +28,7 @@ const original = shallowRef<ReplicaEditorDraft>({
   modelAudio: props.modelAudio,
   replaceSpeech: props.replaceSpeech !== false,
   sceneCuts: props.sceneCuts ?? [],
+  timedDialogueShotIds: props.timedDialogueShotIds,
 });
 const form = ref(replicaScriptForm(original.value));
 const error = ref("");
@@ -42,15 +44,20 @@ watch(
       props.sceneCuts,
       props.modelAudio,
       props.replaceSpeech,
+      props.timedDialogueShotIds,
     ] as const,
-  ([script, sceneCuts, modelAudio, replaceSpeech], previous) => {
+  (
+    [script, sceneCuts, modelAudio, replaceSpeech, timedDialogueShotIds],
+    previous,
+  ) => {
     // 自身输入回流不重建表单；服务端重新读取或切换稿件才替换本地编辑状态。
     if (
       toRaw(script) === emitted &&
       previous &&
       sceneCuts === previous[1] &&
       modelAudio === previous[2] &&
-      replaceSpeech === previous[3]
+      replaceSpeech === previous[3] &&
+      timedDialogueShotIds === previous[4]
     )
       return;
     original.value = {
@@ -58,6 +65,7 @@ watch(
       modelAudio,
       replaceSpeech: replaceSpeech !== false,
       sceneCuts: sceneCuts ?? [],
+      timedDialogueShotIds,
     };
     form.value = replicaScriptForm(original.value);
     error.value = "";
@@ -107,7 +115,20 @@ function chooseCut(cut: { keep: boolean } | null, value: string) {
         <ReplicaChoices v-else-if="row.cut" :label="replicaSeconds(row.time)+'秒切换画面'" :name="'rpCut-'+index+'-'+row.time" :model-value="row.cut.keep?'keep':'remove'" :options="keepChoices" @update:model-value="chooseCut(row.cut,$event)" />
       </template>
       <label class="rp-label" :for="'rpShotCamera'+index">镜头</label><textarea :id="'rpShotCamera'+index" v-model="shot.camera" :maxlength="REPLICA_SCRIPT_LIMIT" rows="2" @input="publish" />
-      <template v-if="modelAudio"><label class="rp-label" :for="'rpShotDialogue'+index">对白</label><textarea :id="'rpShotDialogue'+index" v-model="shot.dialogue" :maxlength="REPLICA_SCRIPT_LIMIT" rows="2" @input="publish" /></template>
+      <template v-if="shot.turns">
+        <p class="rp-label">逐句对白 · 发言时间固定</p>
+        <small>修改某一句不改变其他时段。清空台词可保留该段动作。</small>
+        <div v-for="(turn,line) in shot.turns" :key="line" class="rp-turn" role="group" :aria-label="'第 '+(index+1)+' 镜第 '+(line+1)+' 句'">
+          <strong>{{ turn.time }}</strong>
+          <div class="rp-roles">
+            <label>说话人<input v-model="turn.speaker" maxlength="32" @input="publish"></label>
+            <label>位置<select v-model="turn.presence" @change="publish"><option>画内</option><option>画外</option><option>待确认</option></select></label>
+            <label>对象<input v-model="turn.listener" maxlength="32" @input="publish"></label>
+          </div>
+          <label>台词<textarea v-model="turn.text" :maxlength="REPLICA_SCRIPT_LIMIT" rows="2" @input="publish" /></label>
+        </div>
+      </template>
+      <template v-else-if="modelAudio"><label class="rp-label" :for="'rpShotDialogue'+index">对白</label><textarea :id="'rpShotDialogue'+index" v-model="shot.dialogue" :maxlength="REPLICA_SCRIPT_LIMIT" rows="2" @input="publish" /></template>
     </section>
     <p v-if="error" class="rp-error" role="alert">{{ error }}</p>
   </fieldset>

@@ -9,6 +9,11 @@
 
 正式文档见 [SDK 指南](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/sdk.html)、[API 指南](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/api.html) 和 [OpenAPI](https://cdn.heixi.com/online/merchant-sdk/docs/0.6.0/openapi.json)。功能可用性和报价以本项目实际配置商户的授权及售价为准。
 
+## 在页面上核对设置
+
+- 带货替换先放原片，再放模特或商品图。两类都上传默认同时替换。想保留原人物时，在「补充要求」明确写“保留原人物，只替换手中的商品”。“其他内容不变”只保护没有要求替换的部分。点「报价试算」核对总价，再决定是否「同意报价并生成」。「直接生成」会提交收费任务，同一单只选一种方式。
+- 配乐工作室点「刷新版本与价格」，按当前商户实际可选的 `v6` 或 `v6-mini` 核对每次算力。填好创作要求点「获取报价」，确认后再点「同意报价并生成」。完成后可逐首试听和下载。一次创作至少交付一首按次计费，全部失败时点「刷新原单」核对退款。
+
 ## 免费核价
 
 在本机用 `node server/index.ts --sdk-060 --quote-only` 启动独立核价模式。商户后端按原方式加载项目配置。打开[接入设置](http://127.0.0.1:3443/integration)，点击「核对商户编号」。后端用当前会话和已配置的 HTTPS 来源调用 `POST /open/sdk/bootstrap`，只返回 merchantId，不兑换或转发一次性凭据。请先核对编号，再读取带货替换模型及配乐版本。
@@ -16,6 +21,10 @@
 此模式仅允许上述身份检查、模型目录、配乐版本查询和配乐报价。自动事件轮询暂停，禁止批准、确认、提交与生成。正式嵌入、完整工作流和回调需使用正常启动模式。若返回 `40300 / errors.merchant.capabilityUnavailable`，请按当前商户的功能授权排查，保留 traceId。
 
 ## 合同基线
+
+本分支在平台 1.26.2 候选的 `0.6.0` 文件上验证。候选 OpenAPI 共 155 条路径、166 个操作。新增两条复刻逐句剧本报价路径。本文件涉及的带货及配乐 12 组校验规则与上版一致。脚本校验的 OpenAPI SHA-256 更新为 `b0613b557981e6ccdfc01a9b9db642a31be1d1f3200ca57da03607d91b88cabd`。SDK 脚本内容未变。候选文件尚未分发。
+
+### 上一正式源码修订的记录
 
 SDK 和商户协议均为 0.6.0，OpenAPI 格式版本为 3.0.3。与 1.26 的 `7c81334c5` 分发包相比，本次[正式清单](https://cdn.heixi.com/online/merchant-sdk/manifest.json)中的 SDK 脚本未变。OpenAPI 的 153 条路径定义未变，变更集中在视频模型能力及其引用的音频结构。
 
@@ -121,22 +130,15 @@ const q = await operations.call(user, "musicQuote", {
 
 ## 隔离验证与上线核对
 
-安装本项目依赖后，单元回归用 `pnpm test`，旧版专项用 `pnpm test:compat:040`。浏览器回归需要本机 Chrome、FFmpeg 和本项目的两份静态测试文件。下列命令只下载公开静态文件到本项目忽略目录，浏览器测试拦截所有外部请求。回归固定文件摘要，后续平台更新时先复核新合同。
+安装本项目依赖后，单元回归用 `pnpm test`，旧版专项用 `pnpm test:compat:040`。浏览器回归使用本机 Chrome、FFmpeg 和本项目的静态测试文件。将获准使用的候选 `0.6.0` 文件放入本项目忽略目录 `.local/verification/contracts`，包括 `openapi.json` 及 `black-rhino-sdk.iife.js`。下列入口校验文件摘要，在浏览器中拦截外部请求。文件更新后须先核对合同差异。
 
 ```sh
 set -e
-mkdir -p .local/f072-contract
-D=$(mktemp -d .local/f072-contract/online-060.XXXXXXXX)
-base=https://cdn.heixi.com/online/merchant-sdk
-for file in docs/0.6.0/openapi.json manifest.json 0.6.0/black-rhino-sdk.iife.js
-do
-  curl -fsS --header 'Cache-Control: no-cache' "$base/$file" -o "$D/${file##*/}"
-done
-printf '%s  %s\n' dfa7a1d27bf3a280e7a7ceb5667dfc807520a65adde3b1314b69e04b38465c29 "$D/manifest.json" | shasum -a 256 -c -
+D="$PWD/.local/verification/contracts"
 node scripts/studio-schemas.mjs "$D/openapi.json"
-F067_REFERENCE_DIR=tests/fixtures F072_OPENAPI="$D/openapi.json" \
-F072_SDK_IIFE="$D/black-rhino-sdk.iife.js" SDK_UI_EVIDENCE_DIR="$D/output/playwright" \
-node --test tests/f072/pages.mjs tests/f067/sdk-browser.mjs tests/f067/local-api-pages.mjs
+F072_OPENAPI="$D/openapi.json" \
+F072_SDK_IIFE="$D/black-rhino-sdk.iife.js" SDK_UI_EVIDENCE_DIR="$PWD/.local/verification/pages" \
+node --test --test-concurrency=1 tests/f067/local-api-pages.mjs tests/f067/parameter-pages.mjs tests/f067/sdk-browser.mjs tests/f067/public-host.mjs tests/f072/pages.mjs tests/sdk-creation-guide.mjs
 ```
 
 - 合成验证覆盖真实 SDK 脚本与宿主之间的握手、页面导航、报价回调、商户 HTTP 服务、SQLite、请求及响应校验、视频和多曲目播放下载。会员页、平台接口、供应商和扣退均使用替身。验签测试使用独立密钥，在本机回环地址投递合成回调，核对重复投递与退款乱序。

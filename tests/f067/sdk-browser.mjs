@@ -68,28 +68,51 @@ test("测试 SDK 跨域启动、ready、宿主报价批准、功能导航与释�
     saleItems: [{ itemId: randomUUID(), credits: 12 }],
     feature: "VIRAL_REPLICATION_PLANNING",
   };
-  const quotePath = `sdk/generation-quotes/${quote.quoteId}`;
-  exchanges.expect("GET", quotePath, () => quote);
-  const featureConfirmation = {
-    quoteId: randomUUID(),
-    quoteVersion: 1,
-    inputDigest: "a".repeat(64),
-    featureCode: quote.feature,
-  };
-  exchanges.expect(
-    "POST",
-    `feature-operations/${featureConfirmation.quoteId}/approve`,
-    ({ body }) => {
-      assert.deepEqual(body, {
-        externalUserId: actor,
-        merchantQuoteId: quote.quoteId,
-        quoteVersion: 1,
-        inputDigest: featureConfirmation.inputDigest,
-        estimatedCredits: 12,
-      });
-      return { approvalId: quote.quoteId };
+  // 同一个嵌入页先确认分析，用户再主动确认制作。每个阶段独立冻结并按本阶段请求号去重。
+  const stages = [
+    {
+      item: {
+        ...quote,
+        estimatedCredits: 0,
+        quoteId: randomUUID(),
+        clientRequestId: randomUUID(),
+        saleItems: [{ itemId: randomUUID(), credits: 0 }],
+      },
+      quoteVersion: 1,
+      inputDigest: "b".repeat(64),
     },
-  );
+    { item: quote, quoteVersion: 2, inputDigest: "a".repeat(64) },
+  ].map(({ item, quoteVersion, inputDigest }) => ({
+    item,
+    confirmation: {
+      quoteId: randomUUID(),
+      quoteVersion,
+      inputDigest,
+      featureCode: item.feature,
+    },
+  }));
+  const featureConfirmation = stages[1].confirmation;
+  for (const { item, confirmation } of stages) {
+    exchanges.expect(
+      "GET",
+      `sdk/generation-quotes/${item.quoteId}`,
+      () => item,
+    );
+    exchanges.expect(
+      "POST",
+      `feature-operations/${confirmation.quoteId}/approve`,
+      ({ body }) => {
+        assert.deepEqual(body, {
+          externalUserId: actor,
+          merchantQuoteId: item.quoteId,
+          quoteVersion: confirmation.quoteVersion,
+          inputDigest: confirmation.inputDigest,
+          estimatedCredits: item.estimatedCredits,
+        });
+        return { approvalId: item.quoteId };
+      },
+    );
+  }
   const config = resolveConfig({
     appOrigin: hostOrigin,
     sdkVersion: "0.6.0",
@@ -325,21 +348,42 @@ test("测试 SDK 跨域启动、ready、宿主报价批准、功能导航与释�
       await page.getByRole("link", { name: "模特带货", exact: true }).count(),
       0,
     );
-    const decision = await child.evaluate(
-      (request) => window.bridge.requestGenerationApproval(request),
-      {
-        ...quote,
-        outputCount: 1,
-        feature: targets[0],
-        context: null,
-        featureConfirmation,
-      },
-    );
-    assert.deepEqual(decision, { approvalId: quote.quoteId });
-    assert.equal(
-      store.sales.quote("demo-a", quote.clientRequestId)?.estimatedCredits,
-      12,
-    );
+    for (const { item, confirmation } of stages) {
+      const before = exchanges.seen.length;
+      await page.getByRole("button", { name: "操作指南", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "爆款复刻操作指南" })
+        .getByText(/待确认制作/)
+        .first()
+        .waitFor();
+      await page.keyboard.press("Escape");
+      assert.deepEqual(requests, ["launch", "embed"]);
+      assert.equal(exchanges.seen.length, before);
+      assert(!child.isDetached());
+      const decisions = await child.evaluate(
+        async (request) => [
+          await window.bridge.requestGenerationApproval(request),
+          await window.bridge.requestGenerationApproval(request),
+        ],
+        {
+          ...item,
+          outputCount: 1,
+          feature: targets[0],
+          context: null,
+          featureConfirmation: confirmation,
+        },
+      );
+      for (const decision of decisions)
+        assert.deepEqual(decision, { approvalId: item.quoteId });
+      assert.equal(
+        store.sales.quote("demo-a", item.clientRequestId)?.estimatedCredits,
+        item.estimatedCredits,
+      );
+      assert.deepEqual(exchanges.seen.slice(before), [
+        `GET sdk/generation-quotes/${item.quoteId}`,
+        `POST feature-operations/${confirmation.quoteId}/approve`,
+      ]);
+    }
     for (const [name, target] of [
       ["短剧带货", targets[1]],
       ["AI 数字人", targets[2]],

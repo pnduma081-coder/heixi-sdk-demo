@@ -162,3 +162,81 @@ test("读取稿件保留切换候选及旧原音标志，旧回执缺字段沿�
     /场景切换点/,
   );
 });
+
+test("只按逐句名单拆对白，修改角色和台词保留精确时间、行数和内嵌竖线", () => {
+  const original = fixture();
+  const speech =
+    "0.1255–1.999秒｜主持人｜画外｜店员｜这只杯子多大？\n2–3.5秒｜店员｜画内｜主持人｜三百｜毫升。";
+  original.script.shots[0].dialogue = speech;
+  const old = replicaScriptForm(original);
+  assert.equal(old.shots[0].turns, undefined);
+  assert.equal(old.shots[0].dialogue, speech);
+  original.timedDialogueShotIds = ["shot-1"];
+  const form = replicaScriptForm(original);
+  assert.deepEqual(replicaScriptFromForm(form, original), original.script);
+  const turns = form.shots[0].turns;
+  assert(turns);
+  assert.equal(turns[1].text, "三百｜毫升。");
+  turns[0].speaker = "买家";
+  turns[0].listener = "店员、同行人";
+  turns[0].presence = "待确认";
+  turns[0].text = "";
+  assert.equal(
+    replicaScriptFromForm(form, original).shots[0].dialogue,
+    "0.1255–1.999秒｜买家｜待确认｜店员、同行人｜\n2–3.5秒｜店员｜画内｜主持人｜三百｜毫升。",
+  );
+  turns[1].text = "容量有多大？";
+  assert.equal(
+    replicaScriptFromForm(form, original).shots[0].action,
+    original.script.shots[0].action,
+  );
+});
+
+test("逐句对白拒绝改时间、删除行、无效角色、换行与整镜超长", () => {
+  const original = fixture();
+  original.timedDialogueShotIds = ["shot-1"];
+  original.script.shots[0].dialogue =
+    "0.2–2秒｜主持人｜画外｜店员｜你好\n2–4秒｜店员｜画内｜主持人｜欢迎";
+  for (const change of [
+    { time: "0–1秒" },
+    { speaker: " " },
+    { speaker: "主持｜人" },
+    { listener: "甲".repeat(33) },
+    { presence: "镜前" },
+    { text: "增加\n一行" },
+    { text: "新".repeat(3989) },
+  ]) {
+    const form = replicaScriptForm(original);
+    assert(form.shots[0].turns);
+    Object.assign(form.shots[0].turns[0], change);
+    assert.throws(() => replicaScriptFromForm(form, original));
+  }
+  const cut = replicaScriptForm(original);
+  assert(cut.shots[0].turns);
+  cut.shots[0].turns.pop();
+  assert.throws(() => replicaScriptFromForm(cut, original), /行数/);
+  const row = {
+    ...original,
+    id: "d",
+    duration: 4,
+    version: 1,
+    status: "DRAFT",
+    sourceOperationId: "p",
+    digest: "e".repeat(64),
+  };
+  for (const ids of [["shot-2"], ["shot-1", "shot-1"], [1], "shot-1"])
+    assert.throws(
+      () => parseReplicaDraft({ ...row, timedDialogueShotIds: ids }),
+      /逐句镜头/,
+    );
+  for (const dialogue of [
+    "",
+    "0–1秒｜甲｜画外｜乙",
+    "3–2秒｜甲｜画内｜乙｜错误",
+    "0–61秒｜甲｜画外｜乙｜越界",
+  ]) {
+    const bad = structuredClone(row);
+    bad.script.shots[0].dialogue = dialogue;
+    assert.throws(() => parseReplicaDraft(bad), /发言时间|分时对白/);
+  }
+});

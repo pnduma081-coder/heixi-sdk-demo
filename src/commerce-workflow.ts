@@ -1,3 +1,9 @@
+import {
+  exactAnalysisPath,
+  exactProductionPath,
+  isReplicaScriptQuote,
+  isReplicaVideoQuote,
+} from "../shared/commerce.ts";
 import type { JsonObject, RequestRecord } from "../shared/types.ts";
 import { ApiError, api } from "./api.ts";
 import { asObject } from "./api-test.ts";
@@ -16,6 +22,8 @@ export type CommerceQuote = {
   charged: boolean;
   expiresAt: string;
   pricingBreakdown?: JsonObject;
+  creationId?: string;
+  analysisOperationId?: string;
 };
 
 export function mediaUrl(value: unknown): string {
@@ -74,6 +82,10 @@ export function parseCommerceQuote(
     state: q.state,
     charged: q.charged,
     expiresAt: q.expiresAt,
+    ...(typeof q.creationId === "string" ? { creationId: q.creationId } : {}),
+    ...(typeof q.analysisOperationId === "string"
+      ? { analysisOperationId: q.analysisOperationId }
+      : {}),
     ...(q.pricingBreakdown
       ? { pricingBreakdown: asObject(q.pricingBreakdown) }
       : {}),
@@ -100,6 +112,11 @@ function failure(row: JsonObject): string | undefined {
     return typeof refund.refundedCredits === "number"
       ? `生成失败，已退回 ${refund.refundedCredits} 算力。`
       : "生成失败，平台已完成退款。";
+  if (
+    row.state === "RECONCILIATION_REQUIRED" &&
+    row.verificationPending === true
+  )
+    return;
   const states = [row.state, row.phase, row.status, refund.state];
   if (states.includes("RECONCILIATION_REQUIRED"))
     return "该订单需要平台对账，请保留原单。";
@@ -149,6 +166,7 @@ export function createReplicaReader(
           operation.state !== "RECONCILIATION_REQUIRED"),
     });
     if (failed || failure(operation)) return failedOrder();
+    if (operation.verificationPending === true) return operation;
     if (operation.state !== "COMPLETED") return lastExport ?? operation;
 
     let generation: JsonObject = {};
@@ -193,8 +211,16 @@ export function createReplicaReader(
       (current?.status === "PROCESSING" && lastExport?.status !== "READY")
     )
       lastExport = current;
-    if (lastExport) return lastExport;
-    return { ...operation, status: generation.status ?? "PROCESSING" };
+    if (lastExport)
+      return {
+        ...lastExport,
+        recovery: generation.recovery ?? operation.recovery,
+      };
+    return {
+      ...operation,
+      recovery: generation.recovery ?? operation.recovery,
+      status: generation.status ?? "PROCESSING",
+    };
   };
 }
 
@@ -283,7 +309,17 @@ export function createCommerceWorkflow(
       { ...params, clientRequestId },
       signal,
     );
-    return parseCommerceQuote(result, path, clientRequestId);
+    const quote = parseCommerceQuote(result, path, clientRequestId);
+    if (
+      tool === "viral-replication" &&
+      ((path === exactAnalysisPath && result.exactStage !== "ANALYSIS") ||
+        (path === exactProductionPath &&
+          (result.exactStage !== "PRODUCTION" ||
+            quote.analysisOperationId !== params.id ||
+            params.id === quote.id)))
+    )
+      throw new Error("平台返回的阶段或分析编号与本次报价不一致。");
+    return quote;
   }
 
   const status = async (q: CommerceQuote, signal?: AbortSignal) =>
@@ -356,10 +392,12 @@ export function createCommerceWorkflow(
     active.throwIfAborted();
     const script = tool === "short-drama" && q.path === "scripts/quote";
     const replicaScript =
-      tool === "viral-replication" && q.path === "scripts/quote";
+      tool === "viral-replication" && isReplicaScriptQuote(q.path);
+    const analysis =
+      tool === "viral-replication" && q.path === exactAnalysisPath;
     const rewrite = tool === "viral-replication" && q.path === "script/quote";
     const replica =
-      tool === "viral-replication" && !replicaScript && !rewrite
+      tool === "viral-replication" && isReplicaVideoQuote(q.path)
         ? createReplicaReader(q, read)
         : undefined;
     const readNext = async (_: string, pollingSignal: AbortSignal) => {
@@ -369,7 +407,7 @@ export function createCommerceWorkflow(
         await read(
           rewrite
             ? "script/{id}"
-            : replicaScript
+            : replicaScript || analysis
               ? "operations/{id}"
               : script
                 ? "scripts/{id}"
@@ -392,16 +430,16 @@ export function createCommerceWorkflow(
       apply(row) {
         lastError = undefined;
         onStatus?.(row);
-        if (
-          tool === "viral-replication" &&
-          !replicaScript &&
-          !rewrite &&
-          !replicaTrackingComplete(row)
-        )
-          return false;
+        if (replica && !replicaTrackingComplete(row)) return false;
         const failed = failure(row);
         if (failed || row.state === "QUOTED") {
           rejectResult(new Error(failed ?? "原单尚未确认。"));
+          return true;
+        }
+        if (analysis && row.state === "COMPLETED") {
+          if (row.exactStage !== "ANALYSIS" || row.charged !== true)
+            rejectResult(new Error("原片分析状态与原单不符，请核对分析编号。"));
+          else resolveResult(row);
           return true;
         }
         if (rewrite && row.state === "COMPLETED") {
@@ -410,12 +448,10 @@ export function createCommerceWorkflow(
           else rejectResult(new Error("原单未返回可用口播，请核对原操作。"));
           return true;
         }
-        if (
-          replicaScript &&
-          row.state === "COMPLETED" &&
-          row.scriptReview === true
-        ) {
-          resolveResult(row);
+        if (replicaScript && row.state === "COMPLETED") {
+          if (row.scriptReview !== true || row.charged !== true)
+            rejectResult(new Error("剧本解析状态与原单不符，请核对解析编号。"));
+          else resolveResult(row);
           return true;
         }
         if (

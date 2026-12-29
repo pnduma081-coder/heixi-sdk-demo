@@ -4,6 +4,12 @@ import {
   type CommerceTool,
   commerceActions,
   commerceTools,
+  draftVideoPath,
+  exactAnalysisPath,
+  exactProductionPath,
+  isReplicaScriptQuote,
+  isReplicaVideoQuote,
+  timedRegeneratePath,
 } from "../shared/commerce.ts";
 import type { JsonObject, RequestRecord, User } from "../shared/types.ts";
 import { api, message, pretty } from "./api.ts";
@@ -67,12 +73,11 @@ function normalizeSpecs(input: JsonObject) {
   if (restoredRequest.value || !props.workspaceTool || !catalogueReady.value)
     return;
   if (tool.value === "viral-replication" && "mode" in input) {
-    const requestedMode =
-      action.value.path === "scripts/quote"
-        ? "SIMILAR"
-        : action.value.path === "quote"
-          ? "EXACT"
-          : input.mode;
+    const requestedMode = isReplicaScriptQuote(action.value.path)
+      ? "SIMILAR"
+      : action.value.path === "quote" || action.value.path === exactAnalysisPath
+        ? "EXACT"
+        : input.mode;
     const mode = modes.value.find((m) => m.mode === requestedMode);
     if (!mode) return;
     input.mode = mode.mode;
@@ -247,10 +252,10 @@ function applyStatus(current: JsonObject) {
     Date.parse(String(current.expiresAt)) > Date.now();
   if (
     tool.value === "viral-replication" &&
-    (action.value.path === "quote" ||
-      action.value.path === "drafts/{id}/videos/quote")
+    isReplicaVideoQuote(action.value.path)
   )
     return replicaTrackingComplete(current);
+  if (current.verificationPending === true) return false;
   return !["ACCEPTED", "RUNNING", "REFUND_PENDING"].includes(
     String(current.state),
   );
@@ -259,8 +264,7 @@ const poller = new GenerationPoller<JsonObject>({
   read: (clientRequestId, signal) => {
     if (
       tool.value === "viral-replication" &&
-      (action.value.path === "quote" ||
-        action.value.path === "drafts/{id}/videos/quote") &&
+      isReplicaVideoQuote(action.value.path) &&
       typeof displayed.value?.id === "string"
     ) {
       readReplica ??= createReplicaReader(
@@ -295,8 +299,7 @@ function query() {
     const clientRequestId = String(displayed.value.clientRequestId);
     if (
       tool.value === "viral-replication" &&
-      (action.value.path === "quote" ||
-        action.value.path === "drafts/{id}/videos/quote")
+      isReplicaVideoQuote(action.value.path)
     )
       poller.start(clientRequestId);
     else await poller.refresh(clientRequestId);
@@ -314,8 +317,7 @@ function confirm() {
     canConfirm.value = false;
     const current =
       tool.value === "viral-replication" &&
-      (action.value.path === "quote" ||
-        action.value.path === "drafts/{id}/videos/quote")
+      isReplicaVideoQuote(action.value.path)
         ? await replicaFlow.confirm(
             parseCommerceQuote(q, action.value.path, String(q.clientRequestId)),
           )
@@ -429,6 +431,7 @@ watch(
     queriedExportId.value = "";
     displayed.value = undefined;
     canConfirm.value = false;
+    response.value = undefined;
   },
   { flush: "sync" },
 );
@@ -454,6 +457,9 @@ const summary = computed(() => {
     status: "状态",
     credits: "报价算力",
     draftId: "剧本稿编号",
+    creationId: "创作编号",
+    analysisOperationId: "分析操作编号",
+    exactStage: "1:1 阶段",
     version: "稿件版本",
     id: "编号",
     prompt: "口播文案",
@@ -547,20 +553,50 @@ const nextSteps = computed(() => {
     d.state === "COMPLETED" &&
     typeof d.id === "string"
   ) {
-    steps.push(
-      {
-        path: "{id}/generation",
-        method: "GET",
-        label: "查看本单制作详情",
+    if (d.exactStage === "ANALYSIS") {
+      steps.push({
+        path: exactProductionPath,
+        method: "POST",
+        label: "按此分析获取制作报价",
         values: { id: d.id },
-      },
-      {
-        path: "{id}/exports",
-        method: "GET",
-        label: "查看本单成片",
-        values: { id: d.id },
-      },
-    );
+      });
+    } else if (d.scriptReview === true) {
+      const creation =
+        d.creationId ??
+        (displayed.value?.id === d.id ? displayed.value.creationId : undefined);
+      steps.push(
+        typeof creation === "string"
+          ? {
+              path: "creations/{id}",
+              method: "GET",
+              label: "读取当前创作",
+              values: { id: creation },
+            }
+          : {
+              path: "drafts/{id}",
+              method: "GET",
+              label: "读取剧本",
+              values: { id: d.id },
+            },
+      );
+    } else if (p !== "script/quote" && p !== "script/{id}") {
+      const id = p === "creations/{id}" ? d.renderOperationId : d.id;
+      if (typeof id === "string" && id)
+        steps.push(
+          {
+            path: "{id}/generation",
+            method: "GET",
+            label: "查看本单制作详情",
+            values: { id },
+          },
+          {
+            path: "{id}/exports",
+            method: "GET",
+            label: "查看本单成片",
+            values: { id },
+          },
+        );
+    }
   }
   if (
     tool.value === "digital-human" &&
@@ -597,6 +633,46 @@ const nextSteps = computed(() => {
         values: { speechId: d.id },
       });
   }
+  if (tool.value === "viral-replication") {
+    const draft = p === "creations/{id}" ? asObject(d.draft) : d;
+    if (
+      draft.status === "DRAFT" &&
+      typeof draft.id === "string" &&
+      typeof draft.version === "number" &&
+      typeof draft.digest === "string"
+    ) {
+      const ref = {
+        id: draft.id,
+        version: draft.version,
+        digest: draft.digest,
+      };
+      steps.push(
+        {
+          path: "drafts/{id}",
+          method: "PUT",
+          label: "修改剧本",
+          values: { ...ref, script: draft.script },
+        },
+        {
+          path: draftVideoPath,
+          method: "POST",
+          label: "按此稿获取制作报价",
+          values: ref,
+        },
+      );
+      if (
+        p === "creations/{id}" &&
+        typeof d.id === "string" &&
+        typeof d.revision === "number"
+      )
+        steps.push({
+          path: timedRegeneratePath,
+          method: "POST",
+          label: "重新获取逐句剧本报价",
+          values: { id: d.id, revision: d.revision },
+        });
+    }
+  }
   return steps;
 });
 function nextStep(step: NextStep) {
@@ -630,6 +706,9 @@ function nextStep(step: NextStep) {
   <div v-if="displayed" class="surface">
     <strong>本次报价 {{ displayed.credits }} 算力</strong><p>操作编号 <code>{{ displayed.id }}</code></p>
     <div class="toolbar"><button v-if="canConfirm" :disabled="busy || !ready" @click="confirm">批准并确认生成</button><button :disabled="busy || !ready" @click="query">查询原单状态</button><button v-if="polling==='running'" @click="poller.stop()">停止轮询</button><button v-if="polling==='paused'" :disabled="busy || !ready" @click="poller.start(String(displayed.clientRequestId))">继续轮询</button></div>
+  </div>
+  <div v-if="!workspaceTool && tool==='viral-replication' && nextSteps.length" class="toolbar" aria-label="复刻后续操作">
+    <button v-for="step in nextSteps" :key="step.label" :disabled="busy || !ready" @click="nextStep(step)">{{ step.label }}</button>
   </div>
   <section v-if="workspaceTool && response!==undefined" class="commerce-result" aria-live="polite">
     <h2>操作结果</h2>
